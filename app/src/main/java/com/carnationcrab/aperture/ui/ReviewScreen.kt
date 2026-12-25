@@ -250,7 +250,7 @@ private fun about(context: Context, t: Taken): About {
     val aperture = exif?.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0)?.takeIf { it > 0 }?.let { "f/${Stops.plain(it, 1)}" }
     val iso = exif?.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0)?.takeIf { it > 0 }?.let { "ISO $it" }
     val ev = exif?.getAttributeDouble(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, 0.0)?.takeIf { it != 0.0 }?.let { "${Stops.formatEv(it)} EV" }
-    val mm = exif?.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)?.takeIf { it > 0 }?.let { "$it mm" }
+    val mm = exif?.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)?.takeIf { it in 1..2000 }?.let { "$it mm" }
     return About(listOfNotNull(shutter, aperture, iso, ev).joinToString("   "), listOfNotNull(mm, "${t.width} \u00D7 ${t.height}").joinToString("   "), "$size   $at", histogram(decode(context, t, 320)))
 }
 

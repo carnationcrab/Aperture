@@ -101,6 +101,9 @@ the phone. No installed app can change that.
 A `-dev` APK is signed with a throwaway key, and a later one cannot update it in place. Set up *Release signing*
 to avoid that.
 
+**This version has been tested on an emulator, not yet on a Pixel 9 Pro.** What that leaves open is listed in
+[ARCHITECTURE.md](ARCHITECTURE.md#what-has-been-tested-where).
+
 If a control is missing, open **Settings → Camera report**. It lists what this phone lets apps do with each lens.
 
 ## Build
@@ -108,7 +111,7 @@ If a control is missing, open **Settings → Camera report**. It lists what this
 JDK 21 and the Android SDK (platform 36).
 
 ```sh
-./gradlew :app:assembleDebug                                    # app/build/outputs/apk/debug/
+./gradlew :app:assembleDev                                      # app/build/outputs/apk/dev/
 ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug      # tests and lint
 APERTURE_SHOTS=$PWD/shots ./gradlew :app:testDebugUnitTest --tests '*ScreensTest'   # pictures of every screen
 ```

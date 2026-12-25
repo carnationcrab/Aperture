@@ -133,14 +133,14 @@ private fun ExposureDial(tray: Tray, f: Finder, lens: Lens, on: FinderActions) {
     val l = lens.limits
     when {
         tray == Tray.SHUTTER && l != null -> {
-            val film = f.settings.film
+            val film = f.film
             val angles = f.settings.angle && f.mode == Mode.VIDEO
             val marks = remember(lens, f.mode, film.fps, angles) {
                 if (f.mode != Mode.VIDEO) Stops.shutters(l.minTimeNs, l.maxTimeNs) else if (angles) Stops.angles(l.minTimeNs, film.fps) else Stops.filmShutters(l.minTimeNs, film.fps)
             }
             WithAuto(c.shutterNs != null, { on.controls { it.copy(shutterNs = null) } }) { m ->
                 Dial(
-                    "Shutter speed", marks.size, Stops.nearest(marks, c.shutterNs ?: t.shutterNs ?: (Stops.SECOND / 60)), { i -> on.controls { it.copy(shutterNs = marks[i], exposureLocked = false) } },
+                    "Shutter speed", marks.size, Stops.nearest(marks, f.shutterNs ?: t.shutterNs ?: (Stops.SECOND / 60)), { i -> on.controls { it.copy(shutterNs = marks[i], exposureLocked = false) } },
                     { i -> if (angles || (marks.size - i) % 3 == 0) f.shutter(marks[i]).removePrefix("1/").removeSuffix(" s").let { if (marks[i] >= Stops.SECOND * 0.29) "$it\u2033" else it } else null },
                     { f.shutter(marks[it]) }, m, c.shutterNs != null,
                 )

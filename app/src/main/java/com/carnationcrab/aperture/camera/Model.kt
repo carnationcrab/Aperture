@@ -143,8 +143,11 @@ data class Telemetry(
 sealed interface Status {
     data object Off : Status
     data object Starting : Status
-    /** [direct] when the picture is certain to come from [lens] itself. */
-    data class Live(val lens: Lens, val direct: Boolean, val format: Format, val film: Boolean = false, val hdr: Boolean = false) : Status
+    /**
+     * [direct] when the picture is certain to come from [lens] itself. [format] and [film] are what is really being
+     * written, which may be less than was asked for.
+     */
+    data class Live(val lens: Lens, val direct: Boolean, val format: Format, val film: Film? = null, val hdr: Boolean = false) : Status
     data class Failed(val reason: Reason) : Status
     enum class Reason { IN_USE, DISABLED, BROKEN, UNSUPPORTED }
 }

@@ -65,3 +65,18 @@ drawn (`Finder`'s functions), not passed down.
 Black, white-grey figures, and one amber (`Body` in `ui/Theme.kt`). Amber means *set by you* and is used for
 nothing else but its near relations: the needle off the middle, light that clips, the level when level. Red is film. The
 screen stays upright and the figures turn, so every control stays where the thumb knows it.
+
+## What has been tested where
+
+Unit tests cover `core`, saving, cropping and EXIF, code reading, settings, and every screen of the viewfinder.
+
+`EngineTest` drives a real camera. It has run on Android's emulator (Android 14, Google's camera HAL with an
+emulated sensor): RAW and JPG, exposure by hand, shutter priority, brackets in RAW, cropping and monochrome, both long
+exposures, film with sound and a pause, stills while filming, time lapse, scanning, and changing lens
+while a picture is on its way. The app itself was also used there by touch.
+
+It has **not** run on a Pixel 9 Pro. The emulated camera has one back lens and no flash worth the name, autofocus motor,
+stabilisation, slow motion, HEIC or modes of its own, and it ignores the colour matrix. So these are written from
+Android's documentation and can only be checked on the phone: flash, autofocus, white balance and colour, choosing
+between the back lenses, stabilisation, 4K and 60 frames, HDR film, slow motion, HEIC, Ultra HDR, full resolution,
+Night, face marks, and the grey card.

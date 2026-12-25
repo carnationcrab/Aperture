@@ -32,6 +32,7 @@ import com.carnationcrab.aperture.camera.Codec
 import com.carnationcrab.aperture.camera.Controls
 import com.carnationcrab.aperture.camera.Face
 import com.carnationcrab.aperture.camera.Film
+import com.carnationcrab.aperture.camera.FilmSize
 import com.carnationcrab.aperture.camera.Format
 import com.carnationcrab.aperture.camera.Held
 import com.carnationcrab.aperture.camera.Lens
@@ -152,7 +153,7 @@ class ScreensTest {
         }
         val reading = Reading(bins[0], bins[1], bins[2], bytes)
         val f = Finder(
-            settings, controls, lenses, lenses[1], status ?: Status.Live(lenses[1], true, settings.format, film), release, null, saving, notice, code, night,
+            settings, controls, lenses, lenses[1], status ?: Status.Live(lenses[1], true, settings.format, settings.film.takeIf { film }), release, null, saving, notice, code, night,
             { telemetry }, { reading }, { held }, { Levels(0.32f, 0.21f) }, { 73_000_000 },
         )
         compose.setContent { ApertureTheme { Viewfinder(f, heard, tray) { m -> Image(picture.asImageBitmap(), null, m, contentScale = ContentScale.Crop) } } }
@@ -191,6 +192,14 @@ class ScreensTest {
     @Test fun look() { finder("look", Settings(look = Look(Curve.STANDARD, contrast = 2, saturation = -3)), tray = Tray.LOOK) }
     @Test fun format() { finder("format", Settings(aspect = Aspect.THREE_TWO, format = Format.JPEG), tray = Tray.FORMAT) }
     @Test fun video() { finder("video", Settings(mode = Mode.VIDEO, film = Film(fps = 24, codec = Codec.HEVC), angle = true), Controls(shutterNs = 20_833_333, iso = 100), Tray.SOUND) }
+    @Test fun `the read-outs say what is really filmed`() {
+        val s = Settings(mode = Mode.VIDEO, film = Film(fps = 60))
+        finder("less", s, Controls(shutterNs = 50_000_000), status = Status.Live(lenses[1], true, Format.JPEG, Film(FilmSize.HD, 30)))
+        compose.onNodeWithContentDescription("Film, 720 30").assertIsDisplayed()
+        // A twentieth of a second does not fit in a thirtieth.
+        compose.onNodeWithContentDescription("Shutter speed, 1/30").assertIsDisplayed()
+    }
+
     @Test fun filming() {
         finder("filming", Settings(mode = Mode.VIDEO), release = Release.Filming())
         compose.onNodeWithContentDescription("Stop").assertIsDisplayed()

@@ -30,11 +30,11 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --continue
+      - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDev --continue
       - uses: actions/upload-artifact@v4
         with:
           name: aperture-dev-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/dev/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -89,9 +89,9 @@ jobs:
       - name: Build development APK (no signing secrets configured)
         if: env.HAS_KEYSTORE != 'true'
         run: |
-          ./gradlew :app:assembleDebug -Paperture.versionName="$VERSION" -Paperture.versionCode="$VERSION_CODE"
+          ./gradlew :app:assembleDev -Paperture.versionName="$VERSION" -Paperture.versionCode="$VERSION_CODE"
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/Aperture-$VERSION-dev.apk"
+          cp app/build/outputs/apk/dev/app-dev.apk "dist/Aperture-$VERSION-dev.apk"
           echo "NOTES=DEVELOPMENT BUILD, signed with a throwaway key. A later build cannot update it in place. Uninstall the old one first; pictures stay, settings do not. See README, 'Release signing'." >> "$GITHUB_ENV"
           echo "PRERELEASE=--prerelease" >> "$GITHUB_ENV"
 

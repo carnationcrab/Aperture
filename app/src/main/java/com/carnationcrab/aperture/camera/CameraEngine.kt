@@ -31,6 +31,7 @@ import android.hardware.camera2.params.TonemapCurve
 import android.location.Location
 import android.media.Image
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -68,10 +69,10 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Everything said to the camera, on one thread. [patience] stretches how long an answer is waited for; an emulator
- * needs it, a phone does not.
+ * Everything said to the camera, on one thread. [patience] stretches how long an answer is waited for: Android's
+ * emulator needs it, a phone does not.
  */
-class CameraEngine(context: Context, private val microphone: Microphone, private val patience: Int = 1) {
+class CameraEngine(context: Context, private val microphone: Microphone, private val patience: Int = if (Build.HARDWARE == "ranchu") 10 else 1) {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val thread = HandlerThread("camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -466,7 +467,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
                 settleExposure()
                 post(::repeat)
                 val written = if (setup.stack) (if (route.raw && route.yuv) Format.RAW_JPEG else if (route.raw) Format.RAW else Format.JPEG) else route.format ?: Format.JPEG
-                _status.value = Status.Live(lens, route.direct || lens.physicalId == null || lens.main, written, route.film, route.hdr)
+                _status.value = Status.Live(lens, route.direct || lens.physicalId == null || lens.main, written, setup.film.takeIf { route.film }, route.hdr)
             }
 
             override fun onConfigureFailed(s: CameraCaptureSession) {

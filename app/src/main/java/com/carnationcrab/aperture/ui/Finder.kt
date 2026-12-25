@@ -40,6 +40,12 @@ class Finder(
 ) {
     val mode get() = settings.mode
     val live get() = status as? Status.Live
+
+    /** The film being shot, where the lens cannot do all that is set. */
+    val film get() = live?.film ?: settings.film
+
+    /** The shutter set by hand, as it is used: a film's cannot be longer than a frame. */
+    val shutterNs get() = controls.shutterNs?.let { if (mode == Mode.VIDEO) minOf(it, Stops.SECOND / film.fps) else it }
     val busy get() = release != Release.Ready
 
     /** Whether shutter and ISO can be set in this mode at all. */
@@ -58,7 +64,7 @@ class Finder(
 
     val mm: Int? get() = lens?.let { l -> (l.mm * controls.zoom).roundToInt() }
 
-    fun shutter(ns: Long) = if (mode == Mode.VIDEO && settings.angle) Stops.formatAngle(ns, settings.film.fps) else Stops.formatShutter(ns)
+    fun shutter(ns: Long) = if (mode == Mode.VIDEO && settings.angle) Stops.formatAngle(ns, film.fps) else Stops.formatShutter(ns)
 
     val long get() = mode == Mode.PHOTO && settings.drive.drive == Drive.LONG
 }

@@ -96,7 +96,7 @@ fun Viewfinder(f: Finder, on: FinderActions, initial: Tray? = null, thumb: @Comp
             TopBar(f, on, tray, Modifier.align(Alignment.TopCenter)) { tray = if (tray == it) null else it }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 Notices(f, on)
-                Column(Modifier.fillMaxWidth().background(if (wide) Color.Black.copy(alpha = 0.55f) else Body.Black).animateContentSize()) {
+                Column(Modifier.fillMaxWidth().background(if (wide) Color.Black.copy(alpha = 0.74f) else Body.Black).animateContentSize()) {
                     if (f.mode != Mode.SCAN) {
                         Scale(f, Modifier.fillMaxWidth().height(20.dp).padding(horizontal = 40.dp))
                         Readouts(f, tray) { tray = if (tray == it) null else it }
@@ -167,12 +167,12 @@ private fun TopBar(f: Finder, on: FinderActions, open: Tray?, modifier: Modifier
                 item(Tray.FORMAT, "Format", (f.live?.format ?: s.format).label, weight = 1.25f)
             }
             Mode.VIDEO -> {
-                val film = s.film
+                val film = f.film
                 item(Tray.FILM, "Film", "${film.size.label} ${film.fps}${if (f.live?.hdr == true) " HDR" else ""}", weight = 1.3f)
                 item(Tray.SOUND, "Sound", if (!film.sound) "Off" else if (film.gain == 0) "On" else "${if (film.gain > 0) "+" else "\u2212"}${abs(film.gain)} dB", film.gain != 0)
             }
-            Mode.SLOW -> item(Tray.FILM, "Film", "${s.film.size.label} ${s.film.slowFps}")
-            Mode.LAPSE -> item(Tray.FILM, "Film", "${s.film.size.label}, ${Stops.plain(s.film.lapseMs / 1000.0, 1)} s", weight = 1.3f)
+            Mode.SLOW -> item(Tray.FILM, "Film", "${f.film.size.label} ${f.film.slowFps}")
+            Mode.LAPSE -> item(Tray.FILM, "Film", "${f.film.size.label}, ${Stops.plain(s.film.lapseMs / 1000.0, 1)} s", weight = 1.3f)
             Mode.NIGHT -> {
                 item(Tray.PHONE, "Mode", CameraEngine.extensionName(s.phoneMode ?: f.phoneModes.firstOrNull() ?: -1) ?: "None", enabled = f.phoneModes.isNotEmpty())
                 item(Tray.DRIVE, "Timer", if (s.drive.timer > 0) "${s.drive.timer} s" else "Off", s.drive.timer > 0)
@@ -227,7 +227,7 @@ private fun Readouts(f: Finder, open: Tray?, choose: (Tray) -> Unit) {
         fun cell(tray: Tray, label: String, value: String, hand: Boolean, enabled: Boolean, spoken: String) =
             Cell(label, value, hand, open == tray, enabled, small = false, spoken = "$spoken, $value${if (hand) "" else ", automatic"}") { choose(tray) }
 
-        cell(Tray.SHUTTER, "Shutter", (c.shutterNs.takeIf { f.byHand } ?: t.shutterNs)?.let(f::shutter) ?: none, c.shutterNs != null && f.byHand, f.byHand, "Shutter speed")
+        cell(Tray.SHUTTER, "Shutter", (f.shutterNs.takeIf { f.byHand } ?: t.shutterNs)?.let(f::shutter) ?: none, c.shutterNs != null && f.byHand, f.byHand, "Shutter speed")
         cell(Tray.ISO, "ISO", (c.iso.takeIf { f.byHand } ?: t.iso)?.toString() ?: none, c.iso != null && f.byHand, f.byHand, "ISO")
         // With both held there is nothing left to compensate, and the reading becomes the light meter.
         if (c.manualExposure && f.byHand) cell(Tray.EV, "Meter", t.meter?.let { Stops.formatEv(it.coerceIn(-9.0, 9.0)) } ?: none, false, true, "Light meter")

@@ -98,7 +98,7 @@ class EngineTest {
     @Before fun open() {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         for (p in listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) automation.grantRuntimePermission(context.packageName, p)
-        engine = CameraEngine(context, Microphone(), patience = if (emulated) 10 else 1)
+        engine = CameraEngine(context, Microphone())
         screen = Screen { engine }
     }
 

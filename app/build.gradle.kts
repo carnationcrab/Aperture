@@ -41,12 +41,21 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
         }
+        // The same, but as quick as a release: debuggable builds stutter. This is the one to put on a phone.
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             // Kept off deliberately: the app is small, and unminified builds are easier to audit.
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
         }
     }
+
+    sourceSets.getByName("dev").res.srcDir("src/debug/res")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

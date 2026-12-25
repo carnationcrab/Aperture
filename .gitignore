@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+.kotlin/
+local.properties
+*.log
+
+# Build outputs
+*.apk
+*.aab
+output-metadata.json
+captures/
+
+# IDE
+*.iml
+.idea/
+
+# Signing keys never belong here
+*.jks
+*.keystore
+
+*.hprof

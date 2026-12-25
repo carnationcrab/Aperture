@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aperture</string>
+    <string name="shortcut_video">Video</string>
+    <string name="shortcut_scan">Scan a code</string>
+</resources>

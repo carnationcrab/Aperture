@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="video" android:enabled="true" android:shortcutShortLabel="@string/shortcut_video">
+        <intent android:action="android.media.action.VIDEO_CAMERA" android:targetPackage="com.carnationcrab.aperture" android:targetClass="com.carnationcrab.aperture.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="scan" android:enabled="true" android:shortcutShortLabel="@string/shortcut_scan">
+        <intent android:action="com.carnationcrab.aperture.SCAN" android:targetPackage="com.carnationcrab.aperture" android:targetClass="com.carnationcrab.aperture.MainActivity" />
+    </shortcut>
+</shortcuts>

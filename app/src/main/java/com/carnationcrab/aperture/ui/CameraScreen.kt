@@ -97,7 +97,7 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
             Aids(
                 peaking = t.peaking.rgb.takeIf { controls.focus != null }, zebra = t.zebra?.let { (it / 100f).coerceAtMost(0.985f) }, falseColour = t.falseColour,
                 loupe = if (turning && t.loupe) 4f else 1f, loupeX = controls.point?.x ?: 0.5f, loupeY = controls.point?.y ?: 0.5f,
-                gainStops = if (release is Release.Gathering) 0f else gain, saturation = if (coloured || s.mode == Mode.NIGHT) 1f else look.colour.toFloat(),
+                gainStops = if (release is Release.Gathering) 0f else gain, saturation = if (s.mode == Mode.NIGHT) 1f else if (look.mono) 0f else if (coloured) 1f else look.colour.toFloat(),
             ),
         )
     }

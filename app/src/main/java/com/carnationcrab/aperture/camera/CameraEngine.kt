@@ -67,8 +67,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Everything said to the camera, on one thread. */
-class CameraEngine(context: Context, private val microphone: Microphone) {
+/**
+ * Everything said to the camera, on one thread. [patience] stretches how long an answer is waited for; an emulator
+ * needs it, a phone does not.
+ */
+class CameraEngine(context: Context, private val microphone: Microphone, private val patience: Int = 1) {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val thread = HandlerThread("camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -113,7 +116,7 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
     private var pictures: Tray? = null
     private var raws: Tray? = null
     private var scans: ImageReader? = null
-    var recorder: FilmRecorder? = null
+    @Volatile var recorder: FilmRecorder? = null
         private set
 
     /** Rises with every open, close and reconfiguration; late callbacks from before are recognised by it. */
@@ -128,7 +131,11 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
     private var lastReading: Reading? = null
     private var lastShownAt = 0L
     private var watchers = mutableListOf<(TotalCaptureResult) -> Boolean>()
+
+    /** Pictures whose exposure has begun, by when it did; those asked for and not yet begun; and images that came too soon. */
     private val expected = LinkedHashMap<Long, Expected>()
+    private val coming = mutableListOf<Expected>()
+    private val early = mutableListOf<Early>()
     private var submitted = 0
     private var filming = false
     private var stacking = false
@@ -225,9 +232,9 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
     private fun settled(then: () -> Unit) {
         val waited = next != null
         next = then
-        if (expected.isEmpty() && submitted == 0) return runNext()
+        if (expected.isEmpty() && coming.isEmpty() && submitted == 0) return runNext()
         runCatching { session?.stopRepeating() }
-        if (!waited) handler.postDelayed({ guarded(::runNext) }, SETTLE_MS + (manual?.timeNs ?: 0) / 1_000_000)
+        if (!waited) handler.postDelayed({ guarded(::runNext) }, SETTLE_MS * patience + (manual?.timeNs ?: 0) / 1_000_000)
     }
 
     private fun runNext() {
@@ -256,8 +263,11 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
     }
 
     private fun closeSession() {
-        expected.values.forEach { it.fail(CaptureException("The camera stopped")) }
+        (expected.values + coming).forEach { it.fail(CaptureException("The camera stopped")) }
         expected.clear()
+        coming.clear()
+        // Nobody waits for these any more; this only gives their memory back.
+        early.toList().also { early.clear() }.forEach { it.use(null) }
         submitted = 0
         filming = false
         session?.close()
@@ -849,34 +859,60 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
 
     private class RawImage(val image: Image, val release: () -> Unit)
 
+    private class Early(val timestamp: Long, val still: (Expected) -> Boolean, val use: (Expected?) -> Unit)
+
     /** A picture on its way: what the camera still has to deliver for it. */
     private class Expected(val index: Int, val wantsPicture: Boolean, val wantsRaw: Boolean) {
-        val began = CompletableDeferred<Unit>()
         val result = CompletableDeferred<TotalCaptureResult?>()
         val picture = CompletableDeferred<ByteArray>()
         val raw = CompletableDeferred<RawImage>()
+        private val asked = SystemClock.uptimeMillis()
+
+        fun arrived(what: String) = Log.d(TAG, "$what of ${index + 1} after ${SystemClock.uptimeMillis() - asked} ms")
 
         fun fail(e: Exception) {
-            began.complete(Unit)
             result.completeExceptionally(e)
             picture.completeExceptionally(e)
             raw.completeExceptionally(e)
         }
     }
 
-    /** An image belongs to the exposure with its time. Processing that forgets the time delivers in order. */
-    private fun owner(image: Image, still: (Expected) -> Boolean): Expected? =
-        expected[image.timestamp]?.takeIf(still) ?: expected.values.firstOrNull(still)
+    /**
+     * Finds the exposure an image belongs to, by its time. Images and the news that their exposure began travel
+     * separately, and an image can win: it then waits here until its exposure is known. Processing that forgets the
+     * time delivers in order. [use] gets null for an image nobody asked for.
+     */
+    private fun match(timestamp: Long, still: (Expected) -> Boolean, use: (Expected?) -> Unit) {
+        val known = expected[timestamp]?.takeIf(still)
+        when {
+            known != null -> use(known)
+            coming.isNotEmpty() -> early += Early(timestamp, still, use)
+            else -> use(expected.values.firstOrNull(still))
+        }
+    }
+
+    /** [e] began at [timestamp], or never will, and whatever came for it before is handed over. */
+    private fun begun(e: Expected, timestamp: Long?) {
+        if (!coming.remove(e)) return
+        if (timestamp != null) expected[timestamp] = e
+        val ready = early.filter { it.timestamp == timestamp || coming.isEmpty() }
+        early.removeAll(ready)
+        ready.forEach { match(it.timestamp, it.still, it.use) }
+    }
 
     private fun onPicture(image: Image, release: () -> Unit) {
         val bytes = image.planes[0].buffer.let { b -> ByteArray(b.remaining()).also(b::get) }
-        owner(image) { it.wantsPicture && !it.picture.isCompleted }?.picture?.complete(bytes)
+        val timestamp = image.timestamp
         release()
+        match(timestamp, { it.wantsPicture && !it.picture.isCompleted }) { e ->
+            e?.arrived("Picture")
+            e?.picture?.complete(bytes)
+        }
     }
 
-    private fun onRaw(image: Image, release: () -> Unit) {
-        val whose = owner(image) { it.wantsRaw && !it.raw.isCompleted }
-        if (whose?.raw?.complete(RawImage(image, release)) != true) release()
+    private fun onRaw(image: Image, release: () -> Unit) = match(image.timestamp, { it.wantsRaw && !it.raw.isCompleted }) { e ->
+        e?.arrived("RAW")
+        if (e?.raw?.complete(RawImage(image, release)) != true) release()
     }
 
     /** Pictures exposed and still being finished by the phone. */
@@ -938,27 +974,34 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
                 private fun of(r: CaptureRequest) = waiting[requests.indexOf(r).coerceAtLeast(0)]
                 override fun onCaptureStarted(s: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
                     val e = of(request)
-                    expected[timestamp] = e
-                    e.began.complete(Unit)
+                    begun(e, timestamp)
+                    e.arrived("Exposure")
                     onOpen(e.index)
                 }
 
-                override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, total: TotalCaptureResult) { of(request).result.complete(total) }
+                override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, total: TotalCaptureResult) {
+                    of(request).arrived("Result")
+                    of(request).result.complete(total)
+                }
 
-                override fun onCaptureFailed(s: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) =
+                override fun onCaptureFailed(s: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
                     of(request).fail(CaptureException("The camera did not take the picture (${failure.reason})"))
+                    begun(of(request), null)
+                }
 
                 override fun onCaptureBufferLost(s: CameraCaptureSession, request: CaptureRequest, target: Surface, frameNumber: Long) {
                     val e = CaptureException("The picture was lost")
                     if (target == rawTray?.surface) of(request).raw.completeExceptionally(e) else if (target == pictureTray?.surface) of(request).picture.completeExceptionally(e)
                 }
             }
+            coming += waiting
             if (requests.size == 1) s.capture(requests[0], callback, handler) else s.captureBurst(requests, callback, handler)
 
             val exposing = frames.sumOf { (it.exposure ?: manual)?.timeNs ?: 0L } / 1_000_000
             try {
-                withTimeout(exposing + CAPTURE_WAIT_MS) { waiting.forEach { it.result.await() } }
+                withTimeout(exposing + CAPTURE_WAIT_MS * patience) { waiting.forEach { it.result.await() } }
             } catch (e: Exception) {
+                waiting.forEach { begun(it, null) }
                 expected.values.removeAll(waiting.toSet())
                 waiting.forEach { w ->
                     runCatching { w.raw.getCompleted() }.getOrNull()?.release?.invoke()
@@ -985,7 +1028,7 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
         try {
             val total = e.result.await()
             val picture = if (e.wantsPicture) try {
-                withTimeout(CAPTURE_WAIT_MS) { e.picture.await() }
+                withTimeout(CAPTURE_WAIT_MS * patience) { e.picture.await() }
             } catch (x: Exception) {
                 // Whatever else was delivered must not hold the camera up.
                 e.raw.cancel()
@@ -993,7 +1036,7 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
                 throw x
             } else null
             // With a finished picture in hand, a RAW that never comes is no reason to lose it.
-            val raw = if (e.wantsRaw) withTimeoutOrNull(RAW_WAIT_MS) { runCatching { e.raw.await() }.getOrNull() } else null
+            val raw = if (e.wantsRaw) withTimeoutOrNull(RAW_WAIT_MS * patience) { runCatching { e.raw.await() }.getOrNull() } else null
             if (e.wantsRaw && raw == null) {
                 Log.w(TAG, "No RAW arrived")
                 e.raw.cancel()
@@ -1022,11 +1065,13 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
             block()
         } catch (e: CameraAccessException) {
             throw CaptureException("The camera stopped", e)
+        } catch (e: TimeoutCancellationException) {
+            throw CaptureException("The camera did not answer in time", e)
         } catch (e: IllegalArgumentException) {
             throw CaptureException("The camera refused that", e)
         } catch (e: IllegalStateException) {
             // CancellationException is one of these, and is not a failure to report.
-            if (e is kotlin.coroutines.cancellation.CancellationException && e !is TimeoutCancellationException) throw e
+            if (e is kotlin.coroutines.cancellation.CancellationException) throw e
             throw CaptureException("The camera stopped", e)
         }
     }
@@ -1037,9 +1082,9 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
         if (single()) {
             if (controls.point != null || lens?.afModes?.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) != true) return
             focusOnce()
-            await(FOCUS_WAIT_MS) { it[CaptureResult.CONTROL_AF_STATE].let { a -> a == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED || a == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED } }
+            await(FOCUS_WAIT_MS * patience) { it[CaptureResult.CONTROL_AF_STATE].let { a -> a == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED || a == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED } }
         } else if (lastResult?.get(CaptureResult.CONTROL_AF_STATE) == CameraMetadata.CONTROL_AF_STATE_PASSIVE_SCAN) {
-            await(FOCUS_WAIT_MS) { it[CaptureResult.CONTROL_AF_STATE] != CameraMetadata.CONTROL_AF_STATE_PASSIVE_SCAN }
+            await(FOCUS_WAIT_MS * patience) { it[CaptureResult.CONTROL_AF_STATE] != CameraMetadata.CONTROL_AF_STATE_PASSIVE_SCAN }
         }
     }
 
@@ -1125,8 +1170,8 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
             val began = SystemClock.uptimeMillis()
             val enough = maxOf(plan.totalMs, each)
             while (SystemClock.uptimeMillis() - began < enough && !stopped() && !failure.isCompleted) delay(50)
-            // At least one frame, however long it takes, and never a different number asked for than was wanted.
-            withTimeoutOrNull(each * 2 + 4000) { while ((y?.frames ?: raw?.frames ?: 1) == 0) delay(30) }
+            // At least one frame of each kind, however long it takes.
+            withTimeoutOrNull(each * 2 + RAW_WAIT_MS * patience) { while (y?.frames == 0 || raw?.frames == 0) delay(30) }
             s.stopRepeating()
             val done = CompletableDeferred<Unit>()
             workHandler.post { open = false; done.complete(Unit) }
@@ -1202,7 +1247,7 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
                 override fun onCaptureCompleted(s: CameraCaptureSession, q: CaptureRequest, total: TotalCaptureResult) { done.complete(Unit) }
                 override fun onCaptureFailed(s: CameraCaptureSession, q: CaptureRequest, f: CaptureFailure) { done.complete(Unit) }
             }, handler)
-            withTimeoutOrNull((manual?.timeNs ?: 0) / 1_000_000 + CAPTURE_WAIT_MS) { done.await() }
+            withTimeoutOrNull((manual?.timeNs ?: 0) / 1_000_000 + CAPTURE_WAIT_MS * patience) { done.await() }
         } finally {
             submitted--
         }
@@ -1210,6 +1255,7 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
 
     /** Stops filming and closes the file. Returns whether anything was filmed. */
     suspend fun cut(): Boolean {
+        recorder?.stopHere()
         val r = withContext(dispatcher) {
             filming = false
             heldColour = null
@@ -1306,7 +1352,7 @@ class CameraEngine(context: Context, private val microphone: Microphone) {
                 override fun onCaptureFailed(s: CameraExtensionSession, r: CaptureRequest) = e.fail(CaptureException("The phone did not take the picture"))
                 override fun onCaptureSequenceAborted(s: CameraExtensionSession, id: Int) = e.fail(CaptureException("The phone gave up"))
             })
-            withTimeout(PHONE_WAIT_MS) { e.result.await() }
+            withTimeout(PHONE_WAIT_MS * patience) { e.result.await() }
             return Exposed(1) { develop(e, lens, Route(false, Format.JPEG), turn) }
         } finally {
             submitted--

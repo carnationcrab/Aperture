@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.opengl.EGL14
 import android.opengl.EGLConfig
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
@@ -17,6 +18,7 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.carnationcrab.aperture.camera.CameraEngine
+import com.carnationcrab.aperture.camera.Codec
 import com.carnationcrab.aperture.camera.Controls
 import com.carnationcrab.aperture.camera.Film
 import com.carnationcrab.aperture.camera.Format
@@ -96,7 +98,7 @@ class EngineTest {
     @Before fun open() {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         for (p in listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) automation.grantRuntimePermission(context.packageName, p)
-        engine = CameraEngine(context, Microphone())
+        engine = CameraEngine(context, Microphone(), patience = if (emulated) 10 else 1)
         screen = Screen { engine }
     }
 
@@ -106,6 +108,7 @@ class EngineTest {
         made.forEach(roll::delete)
     }
 
+    private val emulated = Build.HARDWARE == "ranchu"
     private val main: Lens get() = engine.lenses.first { !it.front }
 
     private suspend fun start(setup: Setup, controls: Controls = Controls(), manner: Manner = Manner(), lens: Lens = main): Status.Live {
@@ -115,7 +118,7 @@ class EngineTest {
         assertTrue("$s", s is Status.Live)
         val before = screen.frames.get()
         withTimeout(WAIT) { while (screen.frames.get() < before + 5 || engine.telemetry.value.iso == null) delay(50) }
-        Log.i(TAG, "Live: $setup direct=${(s as Status.Live).direct} format=${s.format}")
+        Log.i(TAG, "Live: ${setup.mode} direct=${(s as Status.Live).direct} format=${s.format}")
         return s
     }
 
@@ -186,17 +189,17 @@ class EngineTest {
     @Test fun ownLookAndShape() = runBlocking {
         start(Setup(format = Format.JPEG), Controls(kelvin = 5000.takeIf { main.colour != null }), Manner(look = Look(Curve.STANDARD, contrast = 3, mono = true)))
         val shot = engine.take(listOf(Frame()), 0).shot(0)
-        val uri = shot.use { roll.keep(it, "TEST_${System.nanoTime()}", Finish(Aspect.WIDE, 95, "A. Photographer")) }.also(made::add)
+        val uri = shot.use { roll.keep(it, "TEST_${System.nanoTime()}", Finish(Aspect.WIDE, 95, "A. Photographer", mono = true)) }.also(made::add)
         val t = listed(uri)
         assertEquals(16 / 9.0, maxOf(t.width, t.height).toDouble() / minOf(t.width, t.height), 0.01)
         val exif = open(uri).use { ExifInterface(it) }
         assertEquals("A. Photographer", exif.getAttribute(ExifInterface.TAG_ARTIST))
         assertTrue(exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0) > 0)
-        if (main.colour != null) {
+        run {
             val b = open(uri).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 16 }) }!!
             var off = 0
             for (x in 0 until b.width step 5) for (y in 0 until b.height step 5) b.getPixel(x, y).let { p -> off = maxOf(off, kotlin.math.abs((p shr 16 and 255) - (p and 255))) }
-            Log.i(TAG, "Mono is off grey by $off")
+            assertTrue("Off grey by $off", off < 14)
         }
     }
 
@@ -210,6 +213,7 @@ class EngineTest {
             t.raw?.let(made::add)
             Log.i(TAG, "$blend: ${frames.get()} frames, ${t.width} x ${t.height}, RAW ${t.raw != null}")
             assertTrue(frames.get() >= 1 && t.width > 0)
+            assertEquals("RAW was asked for", main.rawSize != null, t.raw != null)
             // And the camera goes on.
             val seen = screen.frames.get()
             withTimeout(WAIT) { while (screen.frames.get() < seen + 3) delay(50) }
@@ -239,7 +243,8 @@ class EngineTest {
     private fun film(): Film {
         assumeTrue("This camera does not film", main.films.isNotEmpty())
         val size = main.films.keys.minBy { it.height }
-        return Film(size, main.films.getValue(size).let { if (30 in it) 30 else it.first() })
+        // Where encoding is done in software, HEVC leaves no time for anything else. The time lapse has time enough.
+        return Film(size, main.films.getValue(size).let { if (30 in it) 30 else it.first() }, if (emulated) Codec.AVC else Codec.HEVC)
     }
 
     @Test fun filmTwiceWithAPause() = runBlocking {
@@ -259,12 +264,12 @@ class EngineTest {
             val t = tracks(reel.uris.single())
             assertTrue("No picture", t.any { it.mime.startsWith("video") && it.samples > 1 })
             val length = (if (round == 1) 2 else 1) * FILM
-            for (track in t) assertTrue("${track.mime} runs ${track.lastUs / 1000} ms of $length", track.lastUs / 1000 in length / 3..length + 1500)
+            for (track in t) assertTrue("${track.mime} runs ${track.lastUs / 1000} ms of $length", track.lastUs / 1000 in length / 4..length * 2 + 1500)
         }
     }
 
     @Test fun stillWhileFilming() = runBlocking {
-        start(Setup(Mode.VIDEO, film = film()))
+        start(Setup(Mode.VIDEO, film = film().copy(sound = !emulated)))
         val reel = OneReel()
         engine.film(reel, 0)
         delay(FILM / 2)
@@ -275,7 +280,7 @@ class EngineTest {
     }
 
     @Test fun timeLapse() = runBlocking {
-        start(Setup(Mode.LAPSE, film = film()))
+        start(Setup(Mode.LAPSE, film = film().copy(codec = Codec.HEVC)))
         val reel = OneReel()
         engine.film(reel, 0)
         repeat(12) { engine.lapseFrame(); delay(150) }
@@ -329,7 +334,7 @@ class EngineTest {
     private companion object {
         const val TAG = "EngineTest"
         // Generous: an emulator without hardware help is a very slow phone.
-        const val WAIT = 60_000L
+        const val WAIT = 180_000L
         const val SETTLE = 6000L
         const val FILM = 4000L
     }

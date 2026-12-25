@@ -75,6 +75,15 @@ class FilesTest {
         assertEquals(51.5, e.latLong!![0], 1e-3)
     }
 
+    @Test fun `monochrome is monochrome whatever the camera did`() {
+        val j = jpeg()
+        val out = Roll.finished(j, shot(j), Finish(mono = true))
+        val p = BitmapFactory.decodeByteArray(out, 0, out.size).getPixel(200, 150)
+        assertTrue("${Integer.toHexString(p)}", kotlin.math.abs(Color.red(p) - Color.blue(p)) < 6)
+        assertEquals("Pixel 9 Pro", ExifInterface(out.inputStream()).getAttribute(ExifInterface.TAG_MODEL))
+        assertSame("already grey", out, Roll.finished(out, shot(out), Finish(mono = true)))
+    }
+
     @Test fun `a picture made here says how`() {
         val bare = ByteArrayOutputStream().also { Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
         val e = ExifInterface(Roll.finished(bare, shot(bare, turn = 90, about = About(10_000_000_000, 50, 1.68, 6.9f, 25)), Finish()).inputStream())

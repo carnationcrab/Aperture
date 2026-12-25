@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import android.util.Log
+import com.carnationcrab.aperture.core.SoundClock
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +66,7 @@ class Microphone {
     private fun listen(record: AudioRecord) {
         val chunk = ShortArray(CHUNK * 2)
         val stamp = AudioTimestamp()
+        val clock = SoundClock(RATE)
         var heard = 0L
         try {
             while (running) {
@@ -82,8 +84,7 @@ class Microphone {
                 val before = _levels.value ?: Levels()
                 _levels.value = Levels(maxOf(left / 32768f, before.left * 0.86f), maxOf(right / 32768f, before.right * 0.86f))
                 val known = record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
-                val at = if (known) stamp.nanoTime + (heard - stamp.framePosition) * 1_000_000_000L / RATE
-                else System.nanoTime() - n / 2 * 1_000_000_000L / RATE
+                val at = clock.next(n / 2, System.nanoTime(), if (known) stamp.nanoTime + (heard - stamp.framePosition) * 1_000_000_000L / RATE else null)
                 heard += n / 2
                 listener?.invoke(chunk, n, at)
             }

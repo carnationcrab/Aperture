@@ -414,7 +414,7 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
         }
     }
 
-    private fun Settings.finish() = Finish(aspect, quality, artist, copyright)
+    private fun Settings.finish() = Finish(aspect, quality, artist, copyright, look.mono && mode != Mode.NIGHT)
 
     private suspend fun single(s: Settings, held: Int) {
         val time = if (_controls.value.autoExposure) engine.telemetry.value.shutterNs else _controls.value.shutterNs ?: engine.telemetry.value.shutterNs

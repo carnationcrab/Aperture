@@ -8,6 +8,10 @@ import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Environment
@@ -50,7 +54,7 @@ data class Taken(val name: String, val uri: Uri, val mime: String, val raw: Uri?
 }
 
 /** What is added to a finished picture on its way to a file. */
-data class Finish(val aspect: Aspect = Aspect.FULL, val quality: Int = 97, val artist: String = "", val copyright: String = "")
+data class Finish(val aspect: Aspect = Aspect.FULL, val quality: Int = 97, val artist: String = "", val copyright: String = "", val mono: Boolean = false)
 
 /**
  * The pictures themselves, in DCIM/Camera, where every gallery looks for them. An app needs no storage
@@ -182,7 +186,8 @@ class Roll(context: Context) {
         /** Crops to shape, and writes in who made it. Untouched bytes stay untouched. */
         fun finished(bytes: ByteArray, shot: Shot, finish: Finish): ByteArray {
             if (shot.pictureMime != "image/jpeg") return bytes
-            val cropped = if (finish.aspect.ratio == null) bytes else crop(bytes, finish)
+            // Some cameras ignore the colours they are asked for.
+            val cropped = if (finish.aspect.ratio == null && !(finish.mono && !grey(bytes))) bytes else crop(bytes, finish)
             val named = finish.artist.isNotBlank() || finish.copyright.isNotBlank()
             val bare = shot.about != null || shot.turn != null
             if (cropped === bytes && !named && !bare) return bytes
@@ -233,7 +238,22 @@ class Roll(context: Context) {
                 val (left, top, w, h) = finish.aspect.crop(whole.width, whole.height)
                 Bitmap.createBitmap(whole, left, top, w, h)
             }
-            return ByteArrayOutputStream(bytes.size).also { part.compress(Bitmap.CompressFormat.JPEG, finish.quality, it) }.toByteArray()
+            val done = if (finish.mono) drained(part) else part
+            return ByteArrayOutputStream(bytes.size).also { done.compress(Bitmap.CompressFormat.JPEG, finish.quality, it) }.toByteArray()
+        }
+
+        private fun grey(bytes: ByteArray): Boolean {
+            val small = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 16 }) ?: return true
+            val row = IntArray(small.width)
+            for (y in 0 until small.height step 4) {
+                small.getPixels(row, 0, small.width, 0, y, small.width, 1)
+                if (row.any { p -> maxOf(p shr 16 and 255, p shr 8 and 255, p and 255) - minOf(p shr 16 and 255, p shr 8 and 255, p and 255) > 12 }) return false
+            }
+            return true
+        }
+
+        private fun drained(b: Bitmap): Bitmap = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888).also { out ->
+            Canvas(out).drawBitmap(b, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) })
         }
 
         private val CARRIED = listOf(

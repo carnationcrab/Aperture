@@ -69,6 +69,53 @@ class PictureTest {
         assertTrue(mid(1.0) > mid(0.0) && mid(0.0) > mid(-1.0))
     }
 
+    @Test fun `a pause leaves no hole and loses nothing`() {
+        val c = FilmClock()
+        assertNull(c.place(900))
+        c.start(1000)
+        c.pause(2000)
+        c.pause(2100)
+        assertTrue("taken before the pause, delivered after", c.wants(1990))
+        assertFalse(c.wants(2050))
+        c.resume(5000)
+        c.resume(6000)
+        assertFalse(c.wants(4999))
+        assertTrue(c.wants(5001))
+        assertEquals(990L, c.place(1990))
+        assertEquals(1010L, c.place(5010))
+        assertEquals(0 to 1, c.pausesBefore(1990) to c.pausesBefore(5010))
+        c.stop(7000)
+        assertFalse(c.wants(7001))
+        // The next file begins at nothing again.
+        c.startAgain()
+        c.start(6000)
+        assertEquals(500L, c.place(6500))
+        assertNull(c.place(5500))
+    }
+
+    @Test fun `sound keeps time with a clock that drifts, lies or stops`() {
+        val length = 1024 * 1_000_000_000L / 48_000
+        fun last(chunks: Int, gap: Long = 0, measured: (Long) -> Long?): Pair<Long, Long> {
+            val c = SoundClock(48_000)
+            var before = -1L
+            var at = 0L
+            var now = 1_000_000_000L
+            repeat(chunks) { i ->
+                now += length * 1001 / 1000 + if (i == chunks / 2) gap else 0
+                at = c.next(1024, now + i % 3 * 2_000_000L, measured(now - length))
+                assertTrue("never backwards", at > before)
+                before = at
+            }
+            return at to now - length
+        }
+        for ((name, m) in listOf<Pair<String, (Long) -> Long?>>("exact" to { it }, "silent" to { null }, "nonsense" to { it * 3 })) {
+            val (at, truth) = last(5000, measured = m)
+            assertEquals(name, truth.toDouble(), at.toDouble(), 20e6)
+        }
+        val (at, truth) = last(500, gap = 3_000_000_000L) { null }
+        assertEquals("after a gap", truth.toDouble(), at.toDouble(), 20e6)
+    }
+
     @Test fun names() {
         val at = LocalDateTime.of(2026, 12, 25, 9, 5, 7)
         assertEquals("AP_20261225_090507", Names.file("AP_", at))

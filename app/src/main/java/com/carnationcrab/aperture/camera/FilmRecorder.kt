@@ -13,6 +13,7 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.Surface
+import com.carnationcrab.aperture.core.FilmClock
 import java.nio.ByteBuffer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,18 +136,21 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
         keyframe()
     }
 
-    fun pause() = synchronized(lock) { take?.pause() }
+    fun pause() = synchronized(lock) { take?.clock?.pause(System.nanoTime() / 1000) }
 
     fun resume() {
-        synchronized(lock) { take?.resume() }
+        synchronized(lock) { take?.clock?.resume(System.nanoTime() / 1000) }
         keyframe()
     }
 
+    /** The film ends now, however long it takes to close it. Safe from any thread. */
+    fun stopHere() = synchronized(lock) { take?.clock?.stop(System.nanoTime() / 1000) }
+
     /** Call once the camera no longer draws here. Returns whether anything was filmed. */
     suspend fun end(): Boolean {
-        val until = System.nanoTime() + 1_500_000_000L
-        // What is still inside the encoder belongs to the film.
-        while (System.nanoTime() < until && System.nanoTime() - lastOutputAt < 250_000_000L) delay(40)
+        val asked = System.nanoTime()
+        // What is still inside the encoder belongs to the film: it has ended once nothing has come out for a while.
+        while (System.nanoTime() - asked < 1_500_000_000L && System.nanoTime() - maxOf(lastOutputAt, asked) < 250_000_000L) delay(40)
         microphone.listener = null
         microphone.stop()
         val t = synchronized(lock) { take.also { take = null } } ?: return false
@@ -175,6 +179,7 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
     private inner class Take(private val reel: Reel, private val turn: Int, private val place: Location?, private val pace: Pace, hears: Boolean) {
         val sound = if (hears) Sound(this) else null
         var failed = false
+        val clock = FilmClock()
         var soundFormat: MediaFormat? = null
 
         private var muxer: MediaMuxer? = null
@@ -183,12 +188,7 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
         private var soundTrack = -1
         private var running = false
         private val waiting = ArrayDeque<Waiting>()
-
-        /** When this file starts, on the camera's clock. */
-        private var base = -1L
-        private var skipped = 0L
-        private var pausedAt = -1L
-        private var resumedAt = Long.MIN_VALUE
+        private var pauses = 0
         private var needsKey = true
         private var bytes = 0L
         private var frames = 0L
@@ -197,30 +197,24 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
         private var lastSound = -1L
         private var wrote = false
 
-        fun pause() { if (pausedAt < 0) pausedAt = System.nanoTime() / 1000 }
-
-        fun resume() {
-            if (pausedAt < 0) return
-            resumedAt = System.nanoTime() / 1000
-            if (base >= 0) skipped += resumedAt - pausedAt
-            pausedAt = -1
-            needsKey = true
-        }
-
-        private fun wanted(at: Long) = !failed && pausedAt < 0 && at >= resumedAt
-
         fun picture(data: ByteBuffer, info: MediaCodec.BufferInfo) {
-            if (!wanted(info.presentationTimeUs)) return
+            val at = info.presentationTimeUs
+            if (failed || !clock.wants(at)) return
             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-            if (needsKey && !key) return
+            if (clock.pausesBefore(at) != pauses) {
+                pauses = clock.pausesBefore(at)
+                needsKey = true
+            }
+            // After a pause the picture must begin afresh. The key frame asked for may have gone to one left out.
+            if (needsKey && !key) return keyframe()
             needsKey = false
             if (key && bytes > FILE_LIMIT) roll()
-            if (base < 0) base = info.presentationTimeUs
+            if (!clock.started) clock.start(at)
             put(true, data, info)
         }
 
         fun sound(data: ByteBuffer, info: MediaCodec.BufferInfo) {
-            if (wanted(info.presentationTimeUs)) put(false, data, info)
+            if (!failed && clock.wants(info.presentationTimeUs)) put(false, data, info)
         }
 
         private fun put(picture: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) {
@@ -234,7 +228,7 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
 
         private fun open() {
             val video = pictureFormat ?: return
-            if (base < 0) return
+            if (!clock.started) return
             val audio = soundFormat
             if (sound != null && audio == null) return
             val f = reel.next().also { file = it }
@@ -249,8 +243,7 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
         }
 
         private fun write(picture: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) {
-            val along = info.presentationTimeUs - base - skipped
-            if (along < 0) return
+            val along = clock.place(info.presentationTimeUs) ?: return
             val last = if (picture) lastPicture else lastSound
             val at = when (pace) {
                 Pace.Real -> along
@@ -271,8 +264,7 @@ class FilmRecorder(size: android.util.Size, private val fps: Int, codec: Codec, 
         private fun roll() {
             finish()
             before += lastPicture
-            base = -1
-            skipped = 0
+            clock.startAgain()
             bytes = 0
             frames = 0
             lastPicture = -1

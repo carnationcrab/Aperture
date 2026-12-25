@@ -7,9 +7,12 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.util.Range
 import android.util.Rational
+import android.util.Size
 import android.util.SizeF
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -62,6 +65,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowCameraCharacteristics
+import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 /** Every screen, over a made-up scene. With APERTURE_SHOTS=<folder> set, each is also saved as a picture. */
 @RunWith(RobolectricTestRunner::class)
@@ -84,9 +88,20 @@ class ScreensTest {
             set(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES, floatArrayOf(f))
             set(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(9.79f, 7.37f))
             set(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION, 2)
+            set(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS, 64)
+            set(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES, intArrayOf(0, 1, 2))
+            set(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1, 21)
+            set(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1, matrix(98, -34, -13, -44, 131, 13, -9, 24, 56))
+            set(CameraCharacteristics.SENSOR_FORWARD_MATRIX1, matrix(64, 17, 15, 24, 72, 4, 0, -21, 103))
+            val sizes = StreamConfigurationMapBuilder.newBuilder()
+            // 0x21 is what the hardware calls a JPEG.
+            for (format in listOf(0x21, ImageFormat.RAW_SENSOR, ImageFormat.YUV_420_888)) sizes.addOutputSize(format, Size(4080, 3072))
+            set(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP, sizes.build())
         }
         return Lens("0", "2", c, c, mm)
     }
+
+    private fun matrix(vararg hundredths: Int) = ColorSpaceTransform(Array(9) { Rational(hundredths[it], 100) })
 
     private fun scene(w: Int, h: Int): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

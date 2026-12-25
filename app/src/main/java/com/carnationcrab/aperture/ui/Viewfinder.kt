@@ -1,7 +1,9 @@
 package com.carnationcrab.aperture.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -275,10 +277,15 @@ private fun Notices(f: Finder, on: FinderActions) {
 private fun Curtain(f: Finder, on: FinderActions) {
     when (val r = f.release) {
         is Release.Counting -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text("${r.left}", Modifier.upright(), Body.White, style = Type.Count) }
-        is Release.Exposing -> Box(Modifier.fillMaxSize().background(Body.Black), Alignment.Center) {
-            val ns = r.shutterNs
-            if (ns == null) Text("Developing", Modifier.upright(), Body.Grey, style = Type.Title)
-            else if (ns > Stops.SECOND / 4) Text("Hold still, ${Stops.formatShutter(ns)}", Modifier.upright(), Body.Grey, style = Type.Title)
+        is Release.Exposing -> {
+            val says = r.says ?: r.shutterNs?.takeIf { it > Stops.SECOND / 4 }?.let { "Hold still, ${Stops.formatShutter(it)}" }
+            if (says != null) Box(Modifier.fillMaxSize().background(Body.Black.copy(alpha = 0.85f)), Alignment.Center) { Text(says, Modifier.upright(), Body.White, style = Type.Title) }
+            else {
+                // A blink, as a shutter is.
+                val dark = remember { Animatable(1f) }
+                LaunchedEffect(Unit) { dark.animateTo(0f, tween(180, delayMillis = 40)) }
+                Canvas(Modifier.fillMaxSize()) { drawRect(Body.Black, alpha = dark.value) }
+            }
         }
         else -> if (f.status is Status.Failed) Column(
             Modifier.fillMaxSize().background(Body.Black).padding(32.dp), Arrangement.spacedBy(20.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,

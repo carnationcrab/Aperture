@@ -57,7 +57,9 @@ import kotlinx.coroutines.withContext
 sealed interface Release {
     data object Ready : Release
     data class Counting(val left: Int) : Release
-    data class Exposing(val shutterNs: Long?) : Release
+    
+    /** [says] stands on the darkened screen when there is something to wait for. */
+    data class Exposing(val shutterNs: Long?, val says: String? = null) : Release
 
     /** A series; [total] is null when it goes on until stopped. */
     data class Series(val done: Int, val total: Int?) : Release
@@ -179,7 +181,9 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
         val l = _lens.value ?: return
         val t = texture ?: return
         val s = _settings.value ?: return
-        if (!visible || work?.isActive == true) return
+        if (!visible) return
+        // Under a film or a series only what needs no new session changes now; the rest waits for its end.
+        if (work?.isActive == true) return engine.update(_controls.value, s.manner)
         val modes = if (s.mode == Mode.NIGHT) engine.phoneModes(l) else emptyList()
         val next = Setup(s.mode, s.format.takeUnless { it == Format.HEIC && s.aspect.ratio != null } ?: Format.JPEG, s.directLens, s.mode == Mode.PHOTO && s.drive.drive == Drive.LONG, s.film.suited(l, s.mode), s.phoneMode.takeIf { it in modes } ?: modes.firstOrNull())
         // Sound and time lapse intervals are no business of the camera's.
@@ -414,7 +418,7 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
 
     private suspend fun single(s: Settings, held: Int) {
         val time = if (_controls.value.autoExposure) engine.telemetry.value.shutterNs else _controls.value.shutterNs ?: engine.telemetry.value.shutterNs
-        _release.value = Release.Exposing(time)
+        _release.value = Release.Exposing(time, if (s.mode == Mode.NIGHT) "Hold still" else null)
         val n = name(s)
         keep(engine.take(listOf(Frame()), held) { click(MediaActionSound.SHUTTER_CLICK) }, s) { n }
     }
@@ -488,7 +492,7 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
         click(MediaActionSound.START_VIDEO_RECORDING)
         val shot = engine.stack(StackPlan(total, s.drive.longBlend), held, { stopping }) { _release.value = Release.Gathering(it, ((SystemClock.elapsedRealtime() - began).toFloat() / total).coerceAtMost(1f)) }
         click(MediaActionSound.STOP_VIDEO_RECORDING)
-        _release.value = Release.Exposing(null)
+        _release.value = Release.Exposing(null, "Developing")
         withContext(Dispatchers.IO) { shot.use { app.roll.keep(it, n, s.finish()) } }
     }
 

@@ -146,6 +146,9 @@ class Lens(
         aperture?.let { Glass(focal.toDouble(), it, hypot(sensor.width.toDouble(), sensor.height.toDouble()) / crop) }
     }
 
+    /** Width of the opening light comes in by. A Moskva's is 30 mm; this is why a phone blurs so little. */
+    val pupilMm: Double = (chars[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.firstOrNull()?.toDouble() ?: 6.9) / (aperture ?: 1.7)
+
     /** Distances on the barrel mean metres only if the maker measured them. */
     val focusMeasured: Boolean = chars[CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION].let {
         it == CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_APPROXIMATE || it == CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_CALIBRATED

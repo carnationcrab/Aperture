@@ -23,9 +23,13 @@ object Focus {
 }
 
 /** What a lens is, in millimetres. */
-class Glass(val focalMm: Double, val aperture: Double, val sensorDiagonalMm: Double) {
-    /** The blur a print hides: a fifteen-hundredth of the diagonal, 0.029 mm on full frame. */
-    private val confusion = sensorDiagonalMm / 1500
+class Glass(
+    val focalMm: Double,
+    val aperture: Double,
+    val sensorDiagonalMm: Double,
+    /** The blur a print hides, in millimetres: a fifteen-hundredth of the diagonal, 0.029 mm on full frame. */
+    private val confusion: Double = sensorDiagonalMm / 1500,
+) {
 
     val hyperfocalM: Double = (focalMm * focalMm / (aperture * confusion) + focalMm) / 1000
 

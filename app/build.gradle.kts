@@ -20,8 +20,8 @@ android {
         minSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = (findProperty("aperture.versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (findProperty("aperture.versionName") as String?) ?: "1.0.0"
+        versionCode = (findProperty("aperture.versionCode") as String?)?.toIntOrNull() ?: 2
+        versionName = (findProperty("aperture.versionName") as String?) ?: "1.1.0"
     }
 
     signingConfigs {
@@ -61,6 +61,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // Camera tests are best run on the quick build: -Paperture.testBuildType=dev
+    testBuildType = (findProperty("aperture.testBuildType") as String?) ?: "debug"
 
     buildFeatures {
         compose = true

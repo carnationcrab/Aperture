@@ -184,7 +184,7 @@ private fun FocusDial(f: Finder, lens: Lens, on: FinderActions) {
         Row(m, verticalAlignment = Alignment.CenterVertically) {
             Dial(
                 "Focus distance", steps, (sqrt((now / lens.closestFocus).coerceIn(0f, 1f)) * (steps - 1)).roundToInt(), { i -> on.controls { it.copy(focus = at(i)) } },
-                { i -> if (i % 8 == 0) Focus.format(at(i)).removeSuffix(" m") else null }, { Focus.format(at(it)) }, Modifier.weight(1f), c.focus != null, on::turningFocus,
+                { i -> if (i % 8 == 0) Focus.format(at(i)).removeSuffix(" m") else null }, { Focus.format(at(it)) }, Modifier.weight(1f), c.focus != null, onTurning = on::turningFocus,
             )
             if (glass != null) Box(
                 Modifier.size(52.dp, 48.dp).clickable(role = Role.Button) { on.controls { it.copy(focus = (1 / glass.hyperfocalM).toFloat().coerceAtMost(lens.closestFocus)) } }

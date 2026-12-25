@@ -24,6 +24,7 @@ import com.carnationcrab.aperture.camera.Lens
 import com.carnationcrab.aperture.camera.Mode
 import com.carnationcrab.aperture.camera.PreviewRenderer
 import com.carnationcrab.aperture.camera.heldFlow
+import com.carnationcrab.aperture.core.Moskva
 import com.carnationcrab.aperture.data.Settings
 import com.carnationcrab.aperture.data.VolumeKeys
 import kotlin.math.roundToInt
@@ -46,6 +47,7 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
     val context = LocalContext.current
     val held = remember(context) { heldFlow(context) }.collectAsStateWithLifecycle(Held())
     var turning by remember { mutableStateOf(false) }
+    var ranging by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(model) {
         model.show()
@@ -76,6 +78,7 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
             override fun remember(i: Int) = model.remember(i)
             override fun soundCheck(on: Boolean) = model.soundCheck(on)
             override fun turningFocus(on: Boolean) { turning = on }
+            override fun ranging(on: Boolean) { ranging = on }
             override fun dismiss() = model.unsay()
             override fun forgetCode() = model.forgetCode()
             override fun review() = onReview()
@@ -83,7 +86,7 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
         }
     }
     val f = Finder(
-        s, controls, model.lenses, lens, status, release, taken.firstOrNull(), saving, notice, code, remember(lens) { lens?.let(model.engine::phoneModes).orEmpty() },
+        s, controls, model.lenses, if (s.mode == Mode.MOSKVA) model.moskvaLens else lens, status, release, taken.firstOrNull(), saving, notice, code, remember(lens) { lens?.let(model.engine::phoneModes).orEmpty() },
         { telemetry.value }, { reading.value }, { held.value }, { levels.value }, { filmed.value },
     )
     Viewfinder(f, actions, thumb = { m -> taken.firstOrNull()?.let { Thumb(it, m) } }) { modifier ->
@@ -92,7 +95,10 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
         // Where the camera already colours the preview, the shader must not do it twice.
         val coloured = controls.kelvin != null || release is Release.Filming || release is Release.Gathering
         val t = s.tools
-        Preview(
+        // The finder is plain glass. The rangefinder's two images part by the angle the scene has across its base.
+        val apart by remember(s.moskva.distance) { derivedStateOf { (telemetry.value.focus?.let { it - s.moskva.dioptres.toFloat() } ?: 0f) * Moskva.RANGEFINDER } }
+        if (s.mode == Mode.MOSKVA) Preview(model, modifier, Aids(rangefinder = if (ranging) apart else null))
+        else Preview(
             model, modifier,
             Aids(
                 peaking = t.peaking.rgb.takeIf { controls.focus != null }, zebra = t.zebra?.let { (it / 100f).coerceAtMost(0.985f) }, falseColour = t.falseColour,

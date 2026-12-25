@@ -45,9 +45,13 @@ import com.carnationcrab.aperture.camera.Status
 import com.carnationcrab.aperture.camera.Telemetry
 import com.carnationcrab.aperture.core.Aspect
 import com.carnationcrab.aperture.core.Curve
+import com.carnationcrab.aperture.core.Emulsion
+import com.carnationcrab.aperture.core.Moskva
+import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.core.Pattern
 import com.carnationcrab.aperture.data.Drive
 import com.carnationcrab.aperture.data.DriveSettings
+import com.carnationcrab.aperture.data.MoskvaSettings
 import com.carnationcrab.aperture.data.Scope
 import com.carnationcrab.aperture.data.Settings
 import com.carnationcrab.aperture.data.Tools
@@ -131,6 +135,9 @@ class ScreensTest {
         val said = mutableListOf<String>()
         var controls = Controls()
         override fun controls(change: (Controls) -> Controls) { controls = change(controls) }
+        val set = mutableListOf<Settings>()
+        var settings = Settings()
+        override fun setting(change: (Settings) -> Settings) { set += change(settings) }
         override fun press() { said += "press" }
         override fun lift() { said += "lift" }
         override fun mode(mode: Mode) { said += mode.name }
@@ -141,7 +148,7 @@ class ScreensTest {
         name: String, settings: Settings = Settings(), controls: Controls = Controls(), tray: Tray? = null, status: Status? = null, release: Release = Release.Ready,
         telemetry: Telemetry = Telemetry(8_000_000, 64, 0.4f, 5200, 0.4, true), held: Held = Held(1.6f, 0, 3f), notice: String? = null, code: Code? = null, night: List<Int> = listOf(4), saving: Int = 0,
     ): Heard {
-        val heard = Heard().also { it.controls = controls }
+        val heard = Heard().also { it.controls = controls; it.settings = settings }
         val film = settings.mode.films
         val picture = if (film) scene(720, 1280) else scene(960, 1280)
         val small = Bitmap.createScaledBitmap(picture, Reading.WIDTH, Reading.HEIGHT, true)
@@ -223,6 +230,35 @@ class ScreensTest {
         assertFalse(heard.controls.exposureLocked)
         assertEquals(0.8f, heard.controls.point!!.x, 0.01f)
     }
+
+    private val roll = MoskvaSettings(frame = 3, wound = true, cocked = true)
+
+    @Test fun moskva() {
+        val heard = finder("moskva", Settings(mode = Mode.MOSKVA, moskva = roll), telemetry = Telemetry(8_000_000, 64, 0.4f, 5200))
+        compose.onNodeWithContentDescription("Frame 3 of 8").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Film is wound on").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Release the shutter").performTouchInput { down(center) }
+        assertEquals("on the way down", listOf("press"), heard.said)
+        compose.onNodeWithContentDescription("Release the shutter").performTouchInput { up() }
+        assertEquals(listOf("press", "lift"), heard.said)
+    }
+
+    @Test fun `a used frame wants winding, then cocking`() {
+        val heard = finder("moskva-used", Settings(mode = Mode.MOSKVA, moskva = roll.copy(wound = false, cocked = false, negative = Negative.SIX_SIX, speed = 0, stop = 0, distance = Moskva.DISTANCE_STEPS - 1)))
+        compose.onNodeWithContentDescription("Wind the film on").performClick()
+        compose.onNodeWithContentDescription("Cock the shutter").performClick()
+        assertEquals(listOf(4 to true, 3 to false), heard.set.map { it.moskva.frame to it.moskva.wound })
+        assertTrue(heard.set.last().moskva.cocked)
+    }
+
+    @Test fun moskvaFilm() {
+        val heard = finder("moskva-film", Settings(mode = Mode.MOSKVA, moskva = roll), tray = Tray.FILM)
+        compose.onNodeWithContentDescription("Foto-250").performClick()
+        compose.onNodeWithText("Take out this roll and load a new one").performClick()
+        assertEquals(Emulsion.FOTO_250 to 0, heard.set.last().moskva.let { it.film to it.frame })
+    }
+
+    @Test fun moskvaOnItsSide() { finder("moskva-side", Settings(mode = Mode.MOSKVA, moskva = roll.copy(stop = 2, distance = Moskva.step(3.0))), held = Held(88f, 90, 0f)) }
 
     @Test fun `modes that cannot be used are not offered`() {
         finder("no-night", night = emptyList())

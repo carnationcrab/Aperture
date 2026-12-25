@@ -8,7 +8,7 @@ import java.io.OutputStream
 import kotlinx.serialization.Serializable
 
 enum class Mode(val label: String) {
-    SLOW("Slow"), LAPSE("Lapse"), VIDEO("Video"), PHOTO("Photo"), NIGHT("Night"), SCAN("Scan");
+    SLOW("Slow"), LAPSE("Lapse"), VIDEO("Video"), PHOTO("Photo"), MOSKVA("Moskva"), NIGHT("Night"), SCAN("Scan");
 
     val films get() = this == VIDEO || this == SLOW || this == LAPSE
 }
@@ -165,6 +165,8 @@ class Shot(
     /** Quarter turns clockwise, for a picture whose file does not say so itself. */
     val turn: Int? = null,
     val about: About? = null,
+    /** Where the lens says it stood, in dioptres. */
+    val focus: Float? = null,
     private val release: () -> Unit = {},
 ) : AutoCloseable {
     override fun close() = release()
@@ -175,4 +177,8 @@ class About(val shutterNs: Long?, val iso: Int?, val aperture: Double?, val foca
 
 class CaptureException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-data class StackPlan(val totalMs: Long, val blend: Blend)
+/**
+ * How to gather a long exposure. [exposure] and [focus] stand in for the settings where given; [most] ends it after so
+ * many frames.
+ */
+data class StackPlan(val totalMs: Long, val blend: Blend, val exposure: Metering.Exposure? = null, val focus: Float? = null, val most: Int = Int.MAX_VALUE)

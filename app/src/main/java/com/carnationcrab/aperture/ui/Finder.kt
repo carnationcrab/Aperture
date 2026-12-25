@@ -66,6 +66,9 @@ class Finder(
 
     fun shutter(ns: Long) = if (mode == Mode.VIDEO && settings.angle) Stops.formatAngle(ns, film.fps) else Stops.formatShutter(ns)
 
+    /** It needs a lens that focuses and exposes as it is told. */
+    val canBeMoskva get() = lenses.any { !it.front && it.limits != null && it.closestFocus > 0 }
+
     val long get() = mode == Mode.PHOTO && settings.drive.drive == Drive.LONG
 }
 
@@ -85,6 +88,7 @@ interface FinderActions {
     fun remember(i: Int) = Unit
     fun soundCheck(on: Boolean) = Unit
     fun turningFocus(on: Boolean) = Unit
+    fun ranging(on: Boolean) = Unit
     fun dismiss() = Unit
     fun forgetCode() = Unit
     fun review() = Unit

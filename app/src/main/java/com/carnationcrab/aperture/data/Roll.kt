@@ -87,6 +87,17 @@ class Roll(context: Context) {
         return shown ?: throw IOException("There was nothing to save")
     }
 
+    /** Files a print made from [original], with what the camera wrote in it and [facts] in place of what they name. */
+    fun keepPrint(original: ByteArray, print: ByteArray, name: String, finish: Finish, facts: Map<String, String>, turn: Int?): Uri {
+        val done = try {
+            described(original, print, finish, facts, turn)
+        } catch (e: Exception) {
+            Log.w(TAG, "Saved without its data", e)
+            print
+        }
+        return save("$name.jpg", "image/jpeg") { it.write(done) }
+    }
+
     private fun save(name: String, mime: String, write: (OutputStream) -> Unit): Uri {
         val uri = pending(name, mime, IMAGES)
         try {
@@ -201,6 +212,26 @@ class Roll(context: Context) {
                     from.latLong?.let { to.setLatLong(it[0], it[1]) }
                 }
                 if (bare) about(to, shot)
+                if (finish.artist.isNotBlank()) to.setAttribute(ExifInterface.TAG_ARTIST, finish.artist)
+                if (finish.copyright.isNotBlank()) to.setAttribute(ExifInterface.TAG_COPYRIGHT, finish.copyright)
+                to.saveAttributes()
+                return file.readBytes()
+            } finally {
+                file.delete()
+            }
+        }
+
+        fun described(original: ByteArray, print: ByteArray, finish: Finish, facts: Map<String, String>, turn: Int?): ByteArray {
+            val file = java.io.File.createTempFile("print", ".jpg")
+            try {
+                file.writeBytes(print)
+                val to = ExifInterface(file)
+                val from = ExifInterface(ByteArrayInputStream(original))
+                // A picture put together from frames knows nothing of itself; one from the camera knows best.
+                about(to, Shot(0, null, "image/jpeg", null, turn))
+                for (tag in CARRIED) from.getAttribute(tag)?.let { if (turn == null || tag != ExifInterface.TAG_ORIENTATION) to.setAttribute(tag, it) }
+                from.latLong?.let { to.setLatLong(it[0], it[1]) }
+                for ((tag, value) in facts) to.setAttribute(tag, value)
                 if (finish.artist.isNotBlank()) to.setAttribute(ExifInterface.TAG_ARTIST, finish.artist)
                 if (finish.copyright.isNotBlank()) to.setAttribute(ExifInterface.TAG_COPYRIGHT, finish.copyright)
                 to.saveAttributes()

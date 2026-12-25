@@ -16,9 +16,12 @@ import com.carnationcrab.aperture.camera.Point
 import com.carnationcrab.aperture.camera.Scanner
 import com.carnationcrab.aperture.camera.Shot
 import com.carnationcrab.aperture.core.Aspect
+import com.carnationcrab.aperture.core.Emulsion
+import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.data.Drive
 import com.carnationcrab.aperture.data.DriveSettings
 import com.carnationcrab.aperture.data.Finish
+import com.carnationcrab.aperture.data.MoskvaSettings
 import com.carnationcrab.aperture.data.Prefs
 import com.carnationcrab.aperture.data.Roll
 import com.carnationcrab.aperture.data.Settings
@@ -127,6 +130,35 @@ class FilesTest {
         assertEquals(Controls(iso = 100), now.controls)
         assertEquals(Aspect.SQUARE to Mode.PHOTO, now.aspect to now.mode)
         assertEquals("After", now.artist)
+    }
+
+    @Test fun `a roll runs out, and nothing is exposed twice`() {
+        var m = MoskvaSettings()
+        assertFalse("nothing wound yet", m.wound)
+        repeat(8) { i ->
+            m = m.wind().cock()
+            assertEquals(i + 1, m.frame)
+            assertEquals("winding stops at the frame", m, m.wind())
+            m = m.released()
+            assertFalse(m.wound || m.cocked)
+        }
+        assertTrue(m.finished)
+        assertEquals("no ninth", m, m.wind())
+        val next = m.load(Emulsion.FOTO_130, Negative.SIX_SIX)
+        assertEquals(0 to 12, next.frame to next.negative.frames)
+        val ready = next.copy(ready = true).wind().cock().released()
+        assertTrue("by itself", ready.wound && ready.cocked && ready.frame == 2)
+    }
+
+    @Test fun `a print says it is one`() {
+        val j = jpeg()
+        val out = Roll.described(j, Roll.finished(j, shot(j), Finish(Aspect.SQUARE)), Finish(artist = "A. Name"), mapOf(ExifInterface.TAG_F_NUMBER to "5.6", ExifInterface.TAG_LENS_MODEL to "Industar-24"), null)
+        val e = ExifInterface(out.inputStream())
+        assertEquals(5.6, e.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0), 0.01)
+        assertEquals("Industar-24", e.getAttribute(ExifInterface.TAG_LENS_MODEL))
+        assertEquals("the phone it was really taken with", "Pixel 9 Pro", e.getAttribute(ExifInterface.TAG_MODEL))
+        assertEquals(ExifInterface.ORIENTATION_ROTATE_90, e.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        assertEquals("A. Name", e.getAttribute(ExifInterface.TAG_ARTIST))
     }
 
     @Test fun `data rates are sensible`() {

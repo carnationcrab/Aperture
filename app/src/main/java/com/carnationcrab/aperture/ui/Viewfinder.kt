@@ -77,6 +77,7 @@ private val TOP = 52.dp
 /** The whole screen of the camera. [preview] draws the camera's picture; everything else is here. */
 @Composable
 fun Viewfinder(f: Finder, on: FinderActions, initial: Tray? = null, thumb: @Composable (Modifier) -> Unit = {}, preview: @Composable (Modifier) -> Unit) {
+    if (f.mode == Mode.MOSKVA) return MoskvaScreen(f, on, initial == Tray.FILM, thumb = thumb, preview = preview)
     var tray by remember { mutableStateOf(initial) }
     LaunchedEffect(f.mode) { if (tray?.fits(f) == false) tray = null }
     val quarter by remember(f.held) { derivedStateOf { f.held().quarter } }
@@ -177,7 +178,7 @@ private fun TopBar(f: Finder, on: FinderActions, open: Tray?, modifier: Modifier
                 item(Tray.PHONE, "Mode", CameraEngine.extensionName(s.phoneMode ?: f.phoneModes.firstOrNull() ?: -1) ?: "None", enabled = f.phoneModes.isNotEmpty())
                 item(Tray.DRIVE, "Timer", if (s.drive.timer > 0) "${s.drive.timer} s" else "Off", s.drive.timer > 0)
             }
-            Mode.SCAN -> Unit
+            Mode.SCAN, Mode.MOSKVA -> Unit
         }
         if (f.mode != Mode.NIGHT && f.mode != Mode.SCAN) {
             if (f.mode != Mode.SLOW) item(Tray.METER, "Meter", s.pattern.label)
@@ -239,10 +240,11 @@ private fun Readouts(f: Finder, open: Tray?, choose: (Tray) -> Unit) {
 }
 
 @Composable
-private fun ModeRow(f: Finder, on: FinderActions) {
+internal fun ModeRow(f: Finder, on: FinderActions) {
     val offered = Mode.entries.filter {
         when (it) {
             Mode.NIGHT -> f.phoneModes.isNotEmpty() || f.mode == Mode.NIGHT
+            Mode.MOSKVA -> f.canBeMoskva || f.mode == Mode.MOSKVA
             Mode.SLOW -> f.lens?.slow?.isNotEmpty() == true || f.mode == Mode.SLOW
             else -> true
         }
@@ -251,7 +253,7 @@ private fun ModeRow(f: Finder, on: FinderActions) {
         for (m in offered) {
             val chosen = m == f.mode
             Box(
-                Modifier.height(40.dp).clickable(enabled = !f.busy, role = Role.Tab) { on.mode(m) }.padding(horizontal = 11.dp).semantics { selected = chosen },
+                Modifier.height(40.dp).clickable(enabled = !f.busy, role = Role.Tab) { on.mode(m) }.padding(horizontal = 8.dp).semantics { selected = chosen },
                 Alignment.Center,
             ) { Text(m.label, color = if (chosen) Body.White else if (f.busy) Body.Line else Body.Grey, style = if (chosen) Type.Title.copy(fontSize = Type.Small.fontSize * 1.1f) else Type.Small, maxLines = 1) }
         }
@@ -259,7 +261,7 @@ private fun ModeRow(f: Finder, on: FinderActions) {
 }
 
 @Composable
-private fun Notices(f: Finder, on: FinderActions) {
+internal fun Notices(f: Finder, on: FinderActions) {
     if (f.code != null && f.mode == Mode.SCAN) CodeCard(f.code, on::forgetCode)
     val text = f.notice ?: return
     LaunchedEffect(text) {
@@ -274,7 +276,7 @@ private fun Notices(f: Finder, on: FinderActions) {
 
 /** What covers the picture: the countdown, the shutter itself, and a camera that will not start. */
 @Composable
-private fun Curtain(f: Finder, on: FinderActions) {
+internal fun Curtain(f: Finder, on: FinderActions) {
     when (val r = f.release) {
         is Release.Counting -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text("${r.left}", Modifier.upright(), Body.White, style = Type.Count) }
         is Release.Exposing -> {

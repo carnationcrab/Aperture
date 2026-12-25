@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -53,10 +54,14 @@ fun Dial(
     value: (Int) -> String,
     modifier: Modifier = Modifier,
     hand: Boolean = false,
+    /** From one step to the next. */
+    gap: Dp = 13.dp,
+    /** Where a red dot is painted, if anywhere. */
+    dot: Int? = null,
     onTurning: (Boolean) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
-    val gap = with(LocalDensity.current) { 13.dp.toPx() }
+    val apart = with(LocalDensity.current) { gap.toPx() }
     val report by rememberUpdatedState(onIndex)
     var turning by remember { mutableStateOf(false) }
     var at by remember { mutableFloatStateOf(index.toFloat()) }
@@ -72,7 +77,7 @@ fun Dial(
     val ink = Type.Label.copy(color = Body.Grey)
 
     val state = rememberDraggableState { delta ->
-        at = (at - delta / gap).coerceIn(0f, (steps - 1).coerceAtLeast(0).toFloat())
+        at = (at - delta / apart).coerceIn(0f, (steps - 1).coerceAtLeast(0).toFloat())
         val n = at.roundToInt()
         if (n != sent) {
             sent = n
@@ -96,11 +101,12 @@ fun Dial(
             },
     ) {
         val middle = size.width / 2
-        val reach = (middle / gap).toInt() + 2
+        val reach = (middle / apart).toInt() + 2
         for (i in (shown.toInt() - reach).coerceAtLeast(0)..(shown.toInt() + reach).coerceAtMost(steps - 1)) {
-            val x = middle + (i - shown) * gap
+            val x = middle + (i - shown) * apart
             val text = mark(i)
             drawLine(if (text != null) Body.White else Body.Dim, Offset(x, 14.dp.toPx()), Offset(x, (if (text != null) 28 else 23).dp.toPx()), 1.dp.toPx())
+            if (i == dot) drawCircle(Body.Record, 3.dp.toPx(), Offset(x, 8.dp.toPx()))
             if (text != null) {
                 val laid = measurer.measure(text, ink)
                 val middleOfText = Offset(x, 33.dp.toPx() + laid.size.height / 2f)

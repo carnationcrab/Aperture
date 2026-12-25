@@ -140,6 +140,11 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
     private var submitted = 0
     private var filming = false
     private var stacking = false
+    private var longest = 0L
+
+    /** Frames nobody wants any more are still being exposed. */
+    private var runningOut = false
+    private var outs = 0
     private var flashing = false
     private var measuring = false
     private var face: Face? = null
@@ -233,9 +238,9 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
     private fun settled(then: () -> Unit) {
         val waited = next != null
         next = then
-        if (expected.isEmpty() && coming.isEmpty() && submitted == 0) return runNext()
+        if (idle()) return runNext()
         runCatching { session?.stopRepeating() }
-        if (!waited) handler.postDelayed({ guarded(::runNext) }, SETTLE_MS * patience + (manual?.timeNs ?: 0) / 1_000_000)
+        if (!waited) handler.postDelayed({ guarded(::runNext) }, SETTLE_MS * patience + (if (runningOut) PIPELINE else 1) * patience * (maxOf(longest, manual?.timeNs ?: 0) / 1_000_000))
     }
 
     private fun runNext() {
@@ -270,6 +275,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
         // Nobody waits for these any more; this only gives their memory back.
         early.toList().also { early.clear() }.forEach { it.use(null) }
         submitted = 0
+        runningOut = false
         filming = false
         session?.close()
         session = null
@@ -366,7 +372,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
                 for (w in ways) add(Route(w, Format.JPEG, film = true))
                 for (w in ways) add(Route(w, film = true))
             }
-            Mode.PHOTO, Mode.NIGHT -> if (setup.stack) {
+            Mode.PHOTO, Mode.NIGHT, Mode.MOSKVA -> if (setup.stack) {
                 val raw = lens.rawSize != null && setup.format in RAWS
                 val picture = lens.yuvSize != null && setup.format != Format.RAW
                 buildList {
@@ -470,6 +476,8 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
                 _status.value = Status.Live(lens, route.direct || lens.physicalId == null || lens.main, written, setup.film.takeIf { route.film }, route.hdr)
             }
 
+            override fun onReady(s: CameraCaptureSession) { if (s === session) ranOut() }
+
             override fun onConfigureFailed(s: CameraCaptureSession) {
                 if (mine == generation) guarded { giveUp("refused") }
             }
@@ -505,6 +513,26 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
         }
     }, handler)
 
+    /**
+     * After a long exposure more frames of [each] milliseconds are under way than were wanted. Cancelling them can take the
+     * camera down, and changing the session under them makes Android give up on it after five seconds. So they are let
+     * run out, and everything else waits.
+     */
+    private fun runOut(each: Long) {
+        runningOut = true
+        val mine = ++outs
+        handler.postDelayed({ if (mine == outs) guarded(::ranOut) }, (each * PIPELINE + SETTLE_MS) * patience)
+    }
+
+    private fun ranOut() {
+        if (!runningOut || stacking) return
+        runningOut = false
+        longest = 0
+        post { if (next != null && idle()) runNext() else repeat() }
+    }
+
+    private fun idle() = expected.isEmpty() && coming.isEmpty() && submitted == 0 && !runningOut
+
     // --- Preview ---------------------------------------------------------------------------------------------
 
     /** What the sensor can be set to in this mode: while filming, no longer than a frame. */
@@ -537,7 +565,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
     private fun repeat() {
         phoneSession?.let { return it.repeatPreview() }
         val s = session ?: return
-        if (flashing || stacking) return
+        if (flashing || stacking || runningOut) return
         val film = filming && setup.mode != Mode.LAPSE
         val request = previewRequest(film).build()
         if (s is CameraConstrainedHighSpeedCaptureSession) s.setRepeatingBurst(s.createHighSpeedRequestList(request), results, handler)
@@ -827,7 +855,11 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
 
         init { takeBack() }
 
-        fun takeBack() = reader.setOnImageAvailableListener({ drain() }, handler)
+        fun takeBack() {
+            reader.setOnImageAvailableListener({ drain() }, handler)
+            // Nothing announces what is in the queue already, and a full queue holds up the whole camera.
+            handler.post { drain() }
+        }
 
         /** Every image goes to [use] on another thread for a while, and is given back as soon as it returns. */
         fun lend(to: Handler, use: (Image) -> Unit) = reader.setOnImageAvailableListener({ r ->
@@ -1014,7 +1046,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
         } finally {
             submitted--
             flashing = false
-            post { if (next != null && expected.isEmpty() && submitted == 0) runNext() else repeat() }
+            post { if (next != null && idle()) runNext() else repeat() }
         }
     }
 
@@ -1048,11 +1080,12 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
             Shot(
                 e.index, picture, if (route.format == Format.HEIC) "image/heic" else "image/jpeg",
                 writeRaw = if (raw != null && seen != null) { out -> dng(chars, seen, turn).use { it.writeImage(out, raw.image) } } else null,
+                focus = seen?.get(CaptureResult.LENS_FOCUS_DISTANCE),
                 release = { raw?.release?.invoke() },
             )
         } finally {
             expected.values.remove(e)
-            if (next != null && expected.isEmpty() && submitted == 0) post(::runNext)
+            if (next != null && idle()) post(::runNext)
         }
     }
 
@@ -1133,14 +1166,21 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
         submitted++
         stacking = true
         try {
-            settleFocus()
+            if (plan.focus == null) settleFocus()
+            val exposure = plan.exposure ?: manual
+            longest = exposure?.timeNs ?: 0
             val y = lens.yuvSize?.takeIf { route.yuv }?.let { Stack(it.width, it.height, false, plan.blend) }
             val u = y?.let { Stack(it.width / 2, it.height / 2, false, plan.blend) }
             val v = y?.let { Stack(it.width / 2, it.height / 2, false, plan.blend) }
             val raw = lens.rawSize?.takeIf { route.raw }?.let { Stack(it.width, it.height, true, plan.blend) }
             var open = true
             val failure = CompletableDeferred<Unit>()
-            fun gather(tray: Tray?, add: (Image) -> Unit) = tray?.lend(workHandler) { image -> if (open) try { add(image) } catch (e: OutOfMemoryError) { open = false; failure.completeExceptionally(e) } }
+            // A lens on its way to where it was sent spoils the first frames.
+            val spoilt = if (plan.focus == null) 0 else 2
+            var arrived = 0
+            // Frames of a gathering before this one may still be coming in. They are told by their time.
+            val from = java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE)
+            fun gather(tray: Tray?, add: (Image) -> Unit) = tray?.lend(workHandler) { image -> if (open && image.timestamp >= from.get() && arrived++ >= spoilt && arrived - spoilt <= plan.most) try { add(image) } catch (e: OutOfMemoryError) { open = false; failure.completeExceptionally(e) } }
             gather(pictures) { i ->
                 val (light, blue, red) = i.planes
                 y!!.add(light.buffer, light.rowStride, light.pixelStride)
@@ -1157,23 +1197,29 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
                 addTarget(preview!!)
                 pictures?.let { addTarget(it.surface) }
                 raws?.let { addTarget(it.surface) }
-                apply(this, manual, final = true)
-                if (manual == null) this[CaptureRequest.CONTROL_AE_LOCK] = true
+                apply(this, exposure, final = true)
+                if (exposure == null) this[CaptureRequest.CONTROL_AE_LOCK] = true
+                plan.focus?.let {
+                    this[CaptureRequest.CONTROL_AF_MODE] = CameraMetadata.CONTROL_AF_MODE_OFF
+                    this[CaptureRequest.LENS_FOCUS_DISTANCE] = it.coerceIn(0f, lens.closestFocus)
+                }
                 if (controls.kelvin == null) this[CaptureRequest.CONTROL_AWB_LOCK] = true
                 if (raw != null) this[CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE] = CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON
             }.build()
             var last: TotalCaptureResult? = null
             s.setRepeatingRequest(request, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) { from.compareAndSet(Long.MAX_VALUE, timestamp) }
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, total: TotalCaptureResult) { last = total }
             }, handler)
 
-            val each = manual?.timeNs?.div(1_000_000) ?: 34
+            val each = exposure?.timeNs?.div(1_000_000) ?: 34
             val began = SystemClock.uptimeMillis()
             val enough = maxOf(plan.totalMs, each)
             while (SystemClock.uptimeMillis() - began < enough && !stopped() && !failure.isCompleted) delay(50)
             // At least one frame of each kind, however long it takes.
             withTimeoutOrNull(each * 2 + RAW_WAIT_MS * patience) { while (y?.frames == 0 || raw?.frames == 0) delay(30) }
             s.stopRepeating()
+            runOut(each)
             val done = CompletableDeferred<Unit>()
             workHandler.post { open = false; done.complete(Unit) }
             done.await()
@@ -1189,7 +1235,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
             val quality = manner.quality
             val picture = if (y != null) withContext(kotlinx.coroutines.Dispatchers.Default) { jpeg(y, u!!, v!!, quality) } else null
             Shot(
-                0, picture, "image/jpeg",
+                0, picture, "image/jpeg", focus = seen[CaptureResult.LENS_FOCUS_DISTANCE],
                 writeRaw = raw?.takeIf { it.frames > 0 }?.let { r -> { out -> dng(chars, seen, turn).use { it.writeByteBuffer(out, Size(r.width, r.height), r.wide(), 0) } } },
                 turn = turn,
                 about = About((one?.timeNs ?: 0) * if (plan.blend == Blend.AVERAGE) count else 1, one?.iso, lens.aperture, lens.chars[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.firstOrNull(), lens.mm),
@@ -1202,7 +1248,7 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
             worker.quitSafely()
             pictures?.takeBack()
             raws?.takeBack()
-            post { if (next != null && expected.isEmpty() && submitted == 0) runNext() else repeat() }
+            post { if (next != null && idle()) runNext() else repeat() }
         }
     }
 
@@ -1370,6 +1416,9 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
         private const val PHONE_WAIT_MS = 30_000L
         private const val RAW_WAIT_MS = 5_000L
         private const val SETTLE_MS = 6_000L
+
+        /** As many frames as a camera has under way at once. */
+        private const val PIPELINE = 8
         private const val GREY_WAIT_MS = 450L
 
         fun exifTurn(turn: Int): Int = when (turn) {

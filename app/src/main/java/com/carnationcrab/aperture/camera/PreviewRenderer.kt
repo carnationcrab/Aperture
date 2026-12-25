@@ -27,6 +27,8 @@ data class Aids(
     /** Brightening for an exposure longer than the preview can run at. */
     val gainStops: Float = 0f,
     val saturation: Float = 1f,
+    /** A split-image rangefinder in place of the picture: how far apart its two images stand, as a share of the height. */
+    val rangefinder: Float? = null,
 )
 
 /** The picture's brightness, measured on a copy [WIDTH] by [HEIGHT] pixels, rows from the top. */
@@ -146,6 +148,7 @@ class PreviewRenderer(
         GLES20.glUniform4f(at("peaking"), (peak shr 16 and 255) / 255f, (peak shr 8 and 255) / 255f, (peak and 255) / 255f, if (a.peaking != null) 1f else 0f)
         GLES20.glUniform1f(at("zebra"), a.zebra ?: 2f)
         GLES20.glUniform1f(at("saturation"), a.saturation)
+        GLES20.glUniform1f(at("apart"), a.rangefinder ?: 9f)
         GLES20.glUniform1f(at("falseColour"), if (a.falseColour) 1f else 0f)
         GLES20.glUniform1f(at("loupe"), a.loupe)
         GLES20.glUniform2f(at("centre"), a.loupeX, 1 - a.loupeY)
@@ -225,6 +228,7 @@ uniform vec4 peaking;
 uniform float zebra;
 uniform float saturation;
 uniform float falseColour;
+uniform float apart;
 uniform float loupe;
 
 vec3 look(vec2 p) {
@@ -245,7 +249,22 @@ vec3 zones(float v) {
     return vec3(v);
 }
 
+// A round eyepiece on the middle of the scene. In its small tinted patch a second image lies over the first, and they
+// become one when the distance ring stands at the distance of what is seen there.
+vec3 rangefinder() {
+    vec2 m = (at - 0.5) * vec2(0.75, 1.0);
+    float r = length(m);
+    float eye = 1.0 - smoothstep(0.328, 0.336, r);
+    vec2 q = 0.5 + (at - 0.5) / 3.0;
+    vec3 c = look(q) * vec3(0.90, 0.93, 0.95);
+    float patch_ = 1.0 - smoothstep(0.108, 0.112, r);
+    vec3 other = look(q + vec2(0.0, apart));
+    vec3 both = (c * 0.48 + other * 0.48) * vec3(1.04, 0.96, 0.66);
+    return mix(c, both, patch_) * eye * (1.0 - 1.2 * r * r);
+}
+
 void main() {
+    if (apart < 8.0) { gl_FragColor = vec4(rangefinder(), 1.0); return; }
     vec3 c = look(at);
     vec3 shown = c;
     if (gain != 1.0 || saturation != 1.0) {

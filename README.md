@@ -66,6 +66,23 @@ filming. Pause, and take photos meanwhile. **Slow** films at 120 or 240 frames a
 an interval, with exposures as long as you like. Films are split at 3.8 GB, because larger files trouble some
 players and cards.
 
+### Moskva
+
+A Moskva-5 of 1956 in place of the phone: the Industar-24's blur, softness and dark corners, black-and-white film with
+its grain, eight frames to a roll. Its three rings are all there is to set. The finder shows neither focus nor exposure,
+so **Eyepiece** changes to the rangefinder, where two images meet when the distance is right, and a hand-held meter gives a
+shutter speed for the stop you have chosen.
+
+1. Set the rings. Both on their red dots, everything beyond about 4.5 m is sharp.
+2. **Wind**, **Cock**, then press. On **B** the shutter stays open while you hold it.
+3. Hold still for a second: the phone measures distances after the picture is taken.
+
+Touch **Film** to load a roll, black and white or colour, 6×9 or 6×6. *Winds by itself* there saves the two steps the
+real one insists on. What is known about the camera, what is estimated, and where the imitation falls short:
+[docs/MOSKVA-5.md](docs/MOSKVA-5.md).
+
+<img src="docs/screenshots/moskva.png" width="200" alt="Moskva-5"> <img src="docs/screenshots/moskva-film.png" width="200" alt="Loading film">
+
 ### Seeing
 
 Histogram or waveform, zebra, false colour, five grids, a level with tilt, face marks. **C1, C2, C3**: hold to save
@@ -122,7 +139,7 @@ With USB debugging on, this drives the real camera through every kind of picture
 and deletes it. It is the quickest way to find out what a particular phone does differently:
 
 ```sh
-./gradlew :app:connectedDebugAndroidTest
+./gradlew :app:connectedDevAndroidTest -Paperture.testBuildType=dev
 ```
 
 ### Release signing

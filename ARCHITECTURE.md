@@ -43,7 +43,9 @@ Series are taken in runs short enough for their RAWs to fit.
 
 **Long exposures.** One repeating request feeds full-size YUV and RAW frames to `Stack` on its own thread. *Lighten*
 takes each pixel's colour from its brightest moment, because the maximum of each colour channel would be a
-colour that was never there. The averaged sensor data goes into an ordinary DNG.
+colour that was never there. The averaged sensor data goes into an ordinary DNG. Frames still under way at the end are
+let run out before anything else is asked of the camera (`runOut`): Android gives up on a camera that is busy for more
+than five seconds when its session changes.
 
 **Colour.** White balance by hand follows the DNG recipe: colour and forward matrices for two reference lights,
 blended by 1/K. Saturation and monochrome are part of the same matrix, which automatic white balance keeps to
@@ -53,6 +55,10 @@ itself; so kept pictures are taken with the balance the phone last found, and th
 button to the next, across as many files as it needs. Sound is stamped from the microphone's own clock on the
 same time base as the frames. A time lapse is single exposures given even timestamps; slow motion is high-speed
 frames given stretched ones.
+
+**Moskva.** The engine knows nothing of it. `CameraModel.moskva` asks for a picture and a sweep of other focus distances,
+`core/Relief.kt` turns the sweep into distances, `core/Moskva.kt` works out the figures and `Darkroom` develops it in one
+pass on the GPU (`DarkroomShader`). See [docs/MOSKVA-5.md](docs/MOSKVA-5.md).
 
 **The phone's own modes** run in a `CameraExtensionSession`. On GrapheneOS they come from Pixel Camera Services.
 
@@ -73,10 +79,12 @@ Unit tests cover `core`, saving, cropping and EXIF, code reading, settings, and 
 `EngineTest` drives a real camera. It has run on Android's emulator (Android 14, Google's camera HAL with an
 emulated sensor): RAW and JPG, exposure by hand, shutter priority, brackets in RAW, cropping and monochrome, both long
 exposures, film with sound and a pause, stills while filming, time lapse, scanning, and changing lens
-while a picture is on its way. The app itself was also used there by touch.
+while a picture is on its way, and a Moskva frame from exposure to file. `DarkroomTest` develops a scene of known
+distances on the device's own graphics. The app itself was also used there by touch.
 
 It has **not** run on a Pixel 9 Pro. The emulated camera has one back lens and no flash worth the name, autofocus motor,
 stabilisation, slow motion, HEIC or modes of its own, and it ignores the colour matrix. So these are written from
 Android's documentation and can only be checked on the phone: flash, autofocus, white balance and colour, choosing
 between the back lenses, stabilisation, 4K and 60 frames, HDR film, slow motion, HEIC, Ultra HDR, full resolution,
-Night, face marks, and the grey card.
+Night, face marks, and the grey card. Nor does the emulated lens blur anything, so how well the Moskva mode measures
+real distances, and how long that takes, is still to be seen.

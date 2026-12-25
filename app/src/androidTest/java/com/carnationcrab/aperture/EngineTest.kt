@@ -20,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.carnationcrab.aperture.camera.CameraEngine
 import com.carnationcrab.aperture.camera.Codec
 import com.carnationcrab.aperture.camera.Controls
+import com.carnationcrab.aperture.camera.Darkroom
 import com.carnationcrab.aperture.camera.Film
 import com.carnationcrab.aperture.camera.Format
 import com.carnationcrab.aperture.camera.Frame
@@ -38,7 +39,11 @@ import com.carnationcrab.aperture.camera.cameraReport
 import com.carnationcrab.aperture.core.Aspect
 import com.carnationcrab.aperture.core.Blend
 import com.carnationcrab.aperture.core.Curve
+import com.carnationcrab.aperture.core.Development
+import com.carnationcrab.aperture.core.Distances
+import com.carnationcrab.aperture.core.Emulsion
 import com.carnationcrab.aperture.core.Metering
+import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.core.Pattern
 import com.carnationcrab.aperture.core.Stops
 import com.carnationcrab.aperture.data.Finish
@@ -319,6 +324,37 @@ class EngineTest {
             delay(2000)
             engine.take(listOf(Frame()), 0).shot(0).use { assertTrue(it.picture!!.size > 10_000) }
         }
+    }
+
+    /** A Moskva's frame on this phone: exposed at several distances in one go, measured, developed and filed. */
+    @Test fun moskvaFrame() = runBlocking {
+        assumeNotNull(main.limits)
+        start(Setup(format = Format.JPEG), Controls(zoom = 1.2f), Manner(look = Look(Curve.STANDARD)))
+        val base = engine.exposure()!!.first
+        val sweep = Distances.SWEEP.map { it.toFloat() }.filter { it <= main.closestFocus }
+        val taken = engine.take((listOf(0.5f, 0.5f) + sweep).map { Frame(base, it) }, 0, quick = true)
+        val shots = List(taken.count) { taken.shot(it) }
+        Log.i(TAG, "Asked for ${sweep}, the lens says ${shots.drop(2).map { it.focus }}")
+        val print = Darkroom().develop(
+            Darkroom.Plate(shots[1].picture!!, 0.5), shots.drop(2).mapIndexed { i, s -> Darkroom.Plate(s.picture!!, sweep[i].toDouble()) }, 95, 1,
+        ) { Development(it, Negative.SIX_NINE, 3.5, 0.5, 0.0, Emulsion.FOTO_65, main.pupilMm) }
+        val uri = roll.keepPrint(shots[1].picture!!, print, "TEST_${System.nanoTime()}", Finish(), mapOf(ExifInterface.TAG_F_NUMBER to "3.5"), shots[1].turn).also(made::add)
+        val t = listed(uri)
+        assertEquals(1.5, maxOf(t.width, t.height).toDouble() / minOf(t.width, t.height), 0.01)
+        assertEquals(3.5, open(uri).use { ExifInterface(it) }.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0), 0.01)
+    }
+
+    /** A second on the Moskva's shutter, from many frames and with the lens told where to stand. */
+    @Test fun moskvaLongExposure() = runBlocking {
+        assumeNotNull(main.limits)
+        start(Setup(format = Format.JPEG, stack = true))
+        val e = engine.exposure()!!.first
+        val one = engine.stack(StackPlan(0, Blend.AVERAGE, e, 0.3f, most = 1), 0, { false }) {}
+        val long = engine.stack(StackPlan(1000, Blend.AVERAGE, e, 0.3f), 0, { false }) {}
+        assertEquals(e.timeNs.toDouble(), one.about!!.shutterNs!!.toDouble(), e.timeNs * 0.1)
+        assertTrue(one.picture!!.size > 1000 && long.picture!!.size > 1000)
+        // One after another, as for measuring distance: each must be of its own focus.
+        for (z in listOf(0.5f, 2f)) assertEquals(z, engine.stack(StackPlan(0, Blend.AVERAGE, e, z, most = 1), 0, { false }) {}.focus!!, 0.05f)
     }
 
     /** Leaving while a picture is on its way must neither lose it nor wedge the camera. */

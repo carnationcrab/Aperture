@@ -68,20 +68,19 @@ players and cards.
 
 ### Moskva
 
-A Moskva-5 of 1956 in place of the phone: the Industar-24's blur, softness and dark corners, black-and-white film with
-its grain, eight frames to a roll. Its three rings are all there is to set. The finder shows neither focus nor exposure,
-so **Eyepiece** changes to the rangefinder, where two images meet when the distance is right, and a hand-held meter gives a
-shutter speed for the stop you have chosen.
+Photographs as a Moskva-5 of 1956 takes them, with none of the work: the Industar-24's shallow focus, softness and dark
+corners, on black-and-white or colour film with its grain. Focus and exposure are automatic, and the finder shows the
+film as it will print.
 
-1. Set the rings. Both on their red dots, everything beyond about 4.5 m is sharp.
-2. **Wind**, **Cock**, then press. On **B** the shutter stays open while you hold it.
-3. Hold still for a second: the phone measures distances after the picture is taken.
+- **Film** is chosen under the picture and can change with every frame; 6×9 or 6×6 under *Film* at the top.
+- **Aperture** decides how much is sharp, and the line under the films says from where to where. The blur itself is added
+  after the picture is taken: hold still for a second, while the phone measures distances.
+- Set **Shutter** or **Aperture** by hand and the other follows. Set both and you can go wrong as with the real one, but a
+  better exposure is suggested, and a touch takes it.
 
-Touch **Film** to load a roll, black and white or colour, 6×9 or 6×6. *Winds by itself* there saves the two steps the
-real one insists on. What is known about the camera, what is estimated, and where the imitation falls short:
-[docs/MOSKVA-5.md](docs/MOSKVA-5.md).
+What is known about the camera, what is estimated, and where the imitation falls short: [docs/MOSKVA-5.md](docs/MOSKVA-5.md).
 
-<img src="docs/screenshots/moskva.png" width="200" alt="Moskva-5"> <img src="docs/screenshots/moskva-film.png" width="200" alt="Loading film">
+<img src="docs/screenshots/moskva.png" width="200" alt="Moskva mode"> <img src="docs/screenshots/moskva-hand.png" width="200" alt="A suggested exposure"> <img src="docs/screenshots/moskva-film.png" width="200" alt="Colour film">
 
 ### Seeing
 

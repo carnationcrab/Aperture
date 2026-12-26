@@ -72,6 +72,12 @@ enum class Emulsion(
         else print(x * 3, channel).let { if (it <= 0.0031308) 12.92 * it else 1.055 * it.pow(1 / 2.4) - 0.055 }.toFloat()
     }
 
+    /** For a finder: displayed values 0–255 of red, green and blue to those of the print, [stops] over- or underexposed. */
+    fun finder(stops: Double): ByteArray = ByteArray(256 * 4) { i ->
+        val linear = (i / 4 / 255.0).pow(2.2)
+        if (i % 4 == 3) -1 else (seen(linear, stops, i % 4).pow(1 / 2.2) * 255).toInt().coerceIn(0, 255).toByte()
+    }
+
     /** What a grey of [linear] light looks like in the print, 0–1 linear, [stops] over- or underexposed. */
     fun seen(linear: Double, stops: Double = 0.0, channel: Int = 1): Double = print(negative(log10(linear.coerceAtLeast(1e-6) / MIDDLE) + stops * log10(2.0), channel), channel)
 }

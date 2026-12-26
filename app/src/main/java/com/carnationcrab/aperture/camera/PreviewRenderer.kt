@@ -6,11 +6,17 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.os.SystemClock
 import android.util.Log
+import com.carnationcrab.aperture.core.Emulsion
+import com.carnationcrab.aperture.core.Moskva
+import com.carnationcrab.aperture.core.Negative
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.pow
+
+/** How a Moskva would print what is seen: [stops] over- or underexposed, to a tenth. */
+data class Print(val film: Emulsion, val negative: Negative, val stop: Double, val stops: Float = 0f)
 
 /** What is drawn over the preview by the shader itself. */
 data class Aids(
@@ -27,8 +33,8 @@ data class Aids(
     /** Brightening for an exposure longer than the preview can run at. */
     val gainStops: Float = 0f,
     val saturation: Float = 1f,
-    /** A split-image rangefinder in place of the picture: how far apart its two images stand, as a share of the height. */
-    val rangefinder: Float? = null,
+    /** The Moskva's film and dark corners, or null for the picture as it is. */
+    val print: Print? = null,
 )
 
 /** The picture's brightness, measured on a copy [WIDTH] by [HEIGHT] pixels, rows from the top. */
@@ -80,6 +86,8 @@ class PreviewRenderer(
     private var textureId = 0
     private var program = 0
     private var target = 0
+    private var table = 0
+    private var loaded: Print? = null
     private var width = 1
     private var height = 1
     private val matrix = FloatArray(16)
@@ -101,6 +109,14 @@ class PreviewRenderer(
             GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_LINEAR, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_LINEAR,
             GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE,
         )) GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, k, v)
+        GLES20.glGenTextures(1, ids, 0)
+        table = ids[0]
+        loaded = null
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, table)
+        for ((k, v) in listOf(
+            GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_LINEAR, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_LINEAR,
+            GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE,
+        )) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, v)
         target = meterTarget()
         texture?.release()
         texture = SurfaceTexture(textureId).also { t ->
@@ -148,7 +164,16 @@ class PreviewRenderer(
         GLES20.glUniform4f(at("peaking"), (peak shr 16 and 255) / 255f, (peak shr 8 and 255) / 255f, (peak and 255) / 255f, if (a.peaking != null) 1f else 0f)
         GLES20.glUniform1f(at("zebra"), a.zebra ?: 2f)
         GLES20.glUniform1f(at("saturation"), a.saturation)
-        GLES20.glUniform1f(at("apart"), a.rangefinder ?: 9f)
+        val film = a.print
+        GLES20.glUniform1f(at("film"), if (film == null) 0f else if (film.film.colour) 2f else 1f)
+        // Always its own unit: two kinds of picture may not share one.
+        GLES20.glUniform1i(at("print"), 1)
+        if (film != null) {
+            load(film)
+            GLES20.glUniform3f(at("sees"), film.film.sees[0].toFloat(), film.film.sees[1].toFloat(), film.film.sees[2].toFloat())
+            val long = if (film.negative == Negative.SIX_NINE) 84f else 56f * 4 / 3
+            GLES20.glUniform3f(at("frame"), long * 3 / 4, long, Moskva.Lens(film.stop).open.toFloat())
+        }
         GLES20.glUniform1f(at("falseColour"), if (a.falseColour) 1f else 0f)
         GLES20.glUniform1f(at("loupe"), a.loupe)
         GLES20.glUniform2f(at("centre"), a.loupeX, 1 - a.loupeY)
@@ -157,6 +182,16 @@ class PreviewRenderer(
         GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, quad)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(position)
+    }
+
+    private fun load(p: Print) {
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, table)
+        if (loaded?.let { it.film == p.film && it.stops == p.stops } != true) {
+            loaded = p
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 256, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(p.film.finder(p.stops.toDouble())))
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     private fun at(name: String) = uniforms.getOrPut(name) { GLES20.glGetUniformLocation(program, name) }
@@ -228,7 +263,10 @@ uniform vec4 peaking;
 uniform float zebra;
 uniform float saturation;
 uniform float falseColour;
-uniform float apart;
+uniform float film;
+uniform sampler2D print;
+uniform vec3 sees;
+uniform vec3 frame;
 uniform float loupe;
 
 vec3 look(vec2 p) {
@@ -249,28 +287,26 @@ vec3 zones(float v) {
     return vec3(v);
 }
 
-// A round eyepiece on the middle of the scene. In its small tinted patch a second image lies over the first, and they
-// become one when the distance ring stands at the distance of what is seen there.
-vec3 rangefinder() {
-    vec2 m = (at - 0.5) * vec2(0.75, 1.0);
-    float r = length(m);
-    float eye = 1.0 - smoothstep(0.328, 0.336, r);
-    vec2 q = 0.5 + (at - 0.5) / 3.0;
-    vec3 c = look(q) * vec3(0.90, 0.93, 0.95);
-    float patch_ = 1.0 - smoothstep(0.108, 0.112, r);
-    vec3 other = look(q + vec2(0.0, apart));
-    vec3 both = (c * 0.48 + other * 0.48) * vec3(1.04, 0.96, 0.66);
-    return mix(c, both, patch_) * eye * (1.0 - 1.2 * r * r);
-}
-
 void main() {
-    if (apart < 8.0) { gl_FragColor = vec4(rangefinder(), 1.0); return; }
     vec3 c = look(at);
     vec3 shown = c;
     if (gain != 1.0 || saturation != 1.0) {
         vec3 light = pow(c, vec3(2.2)) * gain;
         light = mix(vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))), light, saturation);
         shown = pow(clamp(light, 0.0, 1.0), vec3(1.0 / 2.2));
+    }
+    if (film > 0.5) {
+        vec3 light = pow(shown, vec3(2.2));
+        if (loupe == 1.0) {
+            // As the lens leaves it: darker towards the corners, more so wide open. Millimetres on the negative.
+            float r = length((at - 0.5) * frame.xy);
+            float natural = 1.0 / (1.0 + r * r / 11025.0);
+            float edge = min(r / 50.478, 1.2);
+            light *= natural * natural * (1.0 - 0.5 * frame.z * edge * edge * edge);
+        }
+        if (film < 1.5) light = vec3(dot(light, sees));
+        vec3 v = pow(clamp(light, 0.0, 1.0), vec3(1.0 / 2.2)) * (255.0 / 256.0) + 0.5 / 256.0;
+        shown = vec3(texture2D(print, vec2(v.r, 0.5)).r, texture2D(print, vec2(v.g, 0.5)).g, texture2D(print, vec2(v.b, 0.5)).b);
     }
     if (falseColour > 0.5) shown = zones(dot(shown, vec3(0.2126, 0.7152, 0.0722)));
     if (max(shown.r, max(shown.g, shown.b)) > zebra) {

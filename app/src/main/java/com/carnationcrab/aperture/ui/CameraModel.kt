@@ -17,6 +17,7 @@ import com.carnationcrab.aperture.camera.Code
 import com.carnationcrab.aperture.camera.Controls
 import com.carnationcrab.aperture.camera.Darkroom
 import com.carnationcrab.aperture.camera.FilmSize
+import com.carnationcrab.aperture.camera.Flash
 import com.carnationcrab.aperture.camera.Format
 import com.carnationcrab.aperture.camera.Frame
 import com.carnationcrab.aperture.camera.Lens
@@ -42,6 +43,7 @@ import com.carnationcrab.aperture.core.Focus
 import com.carnationcrab.aperture.core.Metering
 import com.carnationcrab.aperture.core.Moskva
 import com.carnationcrab.aperture.core.Names
+import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.core.Pattern
 import com.carnationcrab.aperture.core.Stops
 import com.carnationcrab.aperture.data.Drive
@@ -216,13 +218,15 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
 
     private fun update(s: Settings) = engine.update(controls(s), manner(s))
 
-    /** What the camera is told. A Moskva's own settings never reach the finder: as on the real one, it shows none of them. */
-    private fun controls(s: Settings): Controls = if (s.mode != Mode.MOSKVA) _controls.value
-    else Controls(point = Point(0.5f, 0.5f), zoom = (Moskva.zoom(moskvaLens?.mm ?: 25, s.moskva.negative).toFloat()).coerceAtLeast(1f))
+    /** What the camera is told. A Moskva's stop, time and film are worked out here and come later; it has one lens and no flash. */
+    private fun controls(s: Settings): Controls = if (s.mode != Mode.MOSKVA) _controls.value else _controls.value.copy(
+        shutterNs = null, iso = null, flash = Flash.OFF, zoom = Moskva.zoom(moskvaLens?.mm ?: 25, s.moskva.negative).toFloat().coerceAtLeast(1f),
+        ev = if (s.moskva.byHand) 0.0 else _controls.value.ev,
+    )
 
-    private fun manner(s: Settings): Manner = if (s.mode != Mode.MOSKVA) s.manner
     // Tones as plain as can be had: the film makes its own.
-    else Manner(Look(Curve.STANDARD, sharpening = Level.OFF, noise = Level.LOW), Pattern.CENTRE, stabilise = s.stabilise, faces = false, flicker = s.flicker, quality = 97)
+    private fun manner(s: Settings): Manner = if (s.mode != Mode.MOSKVA) s.manner
+    else s.manner.copy(look = Look(Curve.STANDARD, sharpening = Level.OFF, noise = Level.LOW), quality = 97)
 
     private var started: Lens? = null
 
@@ -335,7 +339,6 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
     /** The button goes down. [held] is how the phone is held. */
     fun press(held: () -> Int) {
         val s = _settings.value ?: return
-        if (s.mode == Mode.MOSKVA) return pressMoskva(s, held)
         pressed = true
         if (s.mode == Mode.PHOTO && s.drive.drive == Drive.BURST && _release.value == Release.Ready && s.drive.timer == 0) run { burst(s, held()) }
     }
@@ -343,7 +346,6 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
     /** The button comes up. */
     fun lift(held: () -> Int) {
         val s = _settings.value ?: return
-        if (s.mode == Mode.MOSKVA) { pressed = false; return }
         val wasBurst = s.mode == Mode.PHOTO && s.drive.drive == Drive.BURST && s.drive.timer == 0
         pressed = false
         if (wasBurst) return
@@ -368,7 +370,8 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
     private fun go(s: Settings, held: Int) {
         if (engine.status.value !is Status.Live) return
         when (s.mode) {
-            Mode.SCAN, Mode.MOSKVA -> Unit
+            Mode.SCAN -> Unit
+            Mode.MOSKVA -> run { moskva(s, held) }
             Mode.VIDEO, Mode.SLOW, Mode.LAPSE -> run { film(s, held) }
             Mode.NIGHT -> run { single(s, held) }
             Mode.PHOTO -> run {
@@ -531,91 +534,59 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
 
     private val darkroom by lazy { Darkroom() }
 
-    /** Long enough that only many frames together show what moved, or how long the button was held. */
-    private val MoskvaSettings.slow get() = seconds.let { it == null || it >= 0.5 }
-
-    fun moskva(change: (MoskvaSettings) -> MoskvaSettings) = setting { it.copy(moskva = change(it.moskva)) }
-
-    /** The button is locked until the film is wound on, and does nothing until the shutter is cocked. */
-    private fun pressMoskva(s: Settings, held: () -> Int) {
-        val m = s.moskva
-        if (_release.value is Release.Counting) {
-            countdown?.cancel()
-            _release.value = Release.Ready
-            return
-        }
-        if (busy) return
-        when {
-            m.finished -> return say("The roll is finished. Touch the film to load another.")
-            !m.wound -> return say("Wind the film on first.")
-            !m.cocked -> return say("Cock the shutter first.")
-            engine.status.value !is Status.Live -> return
-        }
-        pressed = true
-        if (!m.timer) return run { moskva(s, held()) }
-        countdown = viewModelScope.launch {
-            for (left in 10 downTo 1) {
-                _release.value = Release.Counting(left)
-                delay(1000)
-            }
-            _release.value = Release.Ready
-            // Nobody holds the button then, so B is a second.
-            run { moskva(if (m.seconds == null) s.copy(moskva = m.copy(speed = 1)) else s, held()) }
-        }
-    }
-
     private suspend fun moskva(s: Settings, held: Int) {
         val m = s.moskva
         val lens = moskvaLens ?: throw CaptureException("There is no camera to work with")
+        val focus = (engine.focused() ?: 0f).coerceIn(0f, lens.closestFocus)
         val (metered, limits) = engine.exposure() ?: throw CaptureException("The light has not been measured yet")
-        val light = Metering.lightValue(metered, lens.aperture ?: 1.7)
-        val focus = m.dioptres.toFloat().coerceAtMost(lens.closestFocus)
-        // Open for as long as the Moskva's shutter would be, unless the phone's fixed opening lets in too much light for
-        // that. Brightness is the film's affair and comes later, so the phone's picture itself is always well exposed.
+        // Compensation is in the metered exposure already, so it is taken out again to know the light itself.
+        val light = Metering.lightValue(metered, lens.aperture ?: 1.7) + if (m.byHand) 0.0 else _controls.value.ev
+        val set = Moskva.expose(light, m.film.iso, m.iris, m.time)
+        // A time set by hand is kept as far as the phone's fixed opening allows; one left to the meter is never longer
+        // than a hand can hold. Brightness is the film's affair and comes later: the phone's picture is always well exposed.
+        val longest = if (m.time != null) set.seconds else minOf(set.seconds, metered.timeNs.toDouble() / Stops.SECOND)
         fun exposure(longest: Double): Metering.Exposure {
             val time = minOf(longest * Stops.SECOND, metered.product / limits.minIso).toLong().coerceIn(limits.minTimeNs, limits.maxTimeNs)
             return Metering.Exposure(time, (metered.product / time).roundToInt().coerceIn(limits.minIso, limits.maxIso))
         }
         val quick = exposure(1 / 60.0)
+        val main = exposure(longest)
         // In very little light the phone falls short too, and the film should not have to pay for that.
-        val lacking = log2(metered.product / exposure(m.seconds ?: 0.25).product)
-        val sweeps = if (plan(m, lens, m.seconds ?: 1.0, light)(4000).needsDistance) Distances.SWEEP.map { it.toFloat() }.filter { it <= lens.closestFocus } else emptyList()
+        val lacking = log2(metered.product / main.product)
+        val plan = { long: Int -> Development(long, m.negative, set.stop, focus.toDouble(), set.error + lacking, m.film, lens.pupilMm) }
+        val sweeps = if (plan(4000).needsDistance) Distances.sweep(focus.toDouble(), lens.closestFocus.toDouble()).map { it.toFloat() } else emptyList()
         val name = name(s)
         // The picture first, then the sweep. Fetched only once the shutter is free again.
         val fetch: suspend () -> List<Shot>
-        val open: Double
         if (m.slow) {
             _release.value = Release.Gathering(0, 0f)
             val before = sweeps.map { engine.stack(StackPlan(0, Blend.AVERAGE, quick, it, most = 1), held, { false }) {} }
-            val total = m.seconds?.let { (it * 1000).toLong() }
+            val total = (set.seconds * 1000).toLong()
             val began = SystemClock.elapsedRealtime()
             click(MediaActionSound.SHUTTER_CLICK)
-            val main = engine.stack(StackPlan(total ?: BULB_MS, Blend.AVERAGE, exposure(m.seconds ?: 0.25), focus), held, { total == null && !pressed }) {
-                _release.value = Release.Gathering(it, total?.let { t -> ((SystemClock.elapsedRealtime() - began).toFloat() / t).coerceAtMost(1f) } ?: 0f)
+            val picture = engine.stack(StackPlan(total, Blend.AVERAGE, main, focus), held, { stopping }) {
+                _release.value = Release.Gathering(it, ((SystemClock.elapsedRealtime() - began).toFloat() / total).coerceAtMost(1f))
             }
-            open = m.seconds ?: ((SystemClock.elapsedRealtime() - began) / 1000.0)
-            fetch = { listOf(main) + before }
+            fetch = { listOf(picture) + before }
         } else {
-            open = m.seconds!!
             _release.value = Release.Exposing(null, if (sweeps.isEmpty()) null else "Hold still")
             // The lens is still on its way in the first; it is not used.
-            val main = Frame(exposure(open), focus)
-            val taken = engine.take(listOf(main, main) + sweeps.map { Frame(quick, it) }, held, quick = true) { if (it == 1) click(MediaActionSound.SHUTTER_CLICK) }
+            val frame = Frame(main, focus)
+            val taken = engine.take(listOf(frame, frame) + sweeps.map { Frame(quick, it) }, held, quick = true) { if (it == 1) click(MediaActionSound.SHUTTER_CLICK) }
             fetch = { List(taken.count) { taken.shot(it) }.drop(1) }
         }
-        withContext(Dispatchers.Main) { moskva { it.released() } }
         saves.acquire()
         _saving.update { it + 1 }
         scope.launch(Dispatchers.IO) {
             var plates = emptyList<Shot>()
             try {
                 plates = fetch()
-                val main = plates.first()
-                val original = main.picture!!
+                val taken = plates.first()
+                val original = taken.picture!!
                 val print = try {
                     darkroom.develop(
-                        Darkroom.Plate(original, (main.focus ?: focus).toDouble()), plates.drop(1).mapIndexed { i, p -> Darkroom.Plate(p.picture!!, (p.focus ?: sweeps[i]).toDouble()) },
-                        s.quality, System.nanoTime(), plan(m, lens, open, light, lacking),
+                        Darkroom.Plate(original, (taken.focus ?: focus).toDouble()), plates.drop(1).mapIndexed { i, p -> Darkroom.Plate(p.picture!!, (p.focus ?: sweeps[i]).toDouble()) },
+                        s.quality, System.nanoTime(), plan,
                     )
                 } catch (e: Exception) {
                     // Rather an ordinary photograph than none.
@@ -627,7 +598,7 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
                     say("There was not enough memory to develop that frame, so it was saved as the phone took it.")
                     null
                 }
-                if (print == null) app.roll.keep(main, name, s.finish()) else app.roll.keepPrint(original, print, name, s.finish(), facts(m, open), main.turn)
+                if (print == null) app.roll.keep(taken, name, s.finish()) else app.roll.keepPrint(original, print, name, s.finish(), facts(m, set.stop, if (m.slow) set.seconds else main.timeNs.toDouble() / Stops.SECOND), taken.turn)
             } catch (e: CaptureException) {
                 Log.w(TAG, "Not taken", e)
                 say("The camera did not deliver that frame.")
@@ -642,14 +613,10 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
         }
     }
 
-    private fun plan(m: MoskvaSettings, lens: Lens, seconds: Double, light: Double, lacking: Double = 0.0): (Int) -> Development = { long ->
-        Development(long, m.negative, m.fNumber, m.dioptres, Moskva.error(light, m.fNumber, seconds, m.film.iso) + lacking, m.film, lens.pupilMm)
-    }
-
-    private fun facts(m: MoskvaSettings, seconds: Double) = mapOf(
-        ExifInterface.TAG_EXPOSURE_TIME to "$seconds", ExifInterface.TAG_F_NUMBER to "${m.fNumber}", ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY to "${m.film.iso}",
+    private fun facts(m: MoskvaSettings, stop: Double, seconds: Double) = mapOf(
+        ExifInterface.TAG_EXPOSURE_TIME to "$seconds", ExifInterface.TAG_F_NUMBER to "${(stop * 10).roundToInt() / 10.0}", ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY to "${m.film.iso}",
         ExifInterface.TAG_FOCAL_LENGTH to "105/1", ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM to "45", ExifInterface.TAG_LENS_MODEL to "Industar-24 105 mm f/3.5 (emulated)",
-        ExifInterface.TAG_IMAGE_DESCRIPTION to "Moskva-5 emulation: ${m.film.label}, ${m.negative.name.replace("SIX_NINE", "6x9").replace("SIX_SIX", "6x6")}, frame ${m.frame}",
+        ExifInterface.TAG_IMAGE_DESCRIPTION to "Moskva-5 emulation: ${m.film.label}, ${if (m.negative == Negative.SIX_NINE) "6x9" else "6x6"}",
     )
 
     // --- Film ------------------------------------------------------------------------------------------------
@@ -730,6 +697,5 @@ class CameraModel(private val context: Context, asked: Mode?, private val since:
 
     private companion object {
         const val TAG = "Camera"
-        const val BULB_MS = 600_000L
     }
 }

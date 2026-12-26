@@ -37,12 +37,14 @@ of "6×9". And the manual's depths of field come out right with 0.1 mm of blur a
   would add, less what the phone has already done. From about f/25 nothing needs adding and the sweep is left out.
 - **Sharpness and corners.** The factory's 23 and 13 lines wide open, rising as the lens is stopped down; diffraction
   from f/16; light falling off by the cosine law, and more in the corners when wide open.
-- **Exposure.** The phone meters the scene and always exposes its own picture well. How far off *your* setting was, for
-  the film in the camera, is then applied to the film. Nothing in the finder warns you.
+- **Exposure.** The phone meters the scene and exposes its own picture well. Left to the meter, the print comes out right:
+  about 1/100 s where the light allows, and whatever stop that needs. With stop and time both set by hand, however far that
+  is off for the film chosen is applied to the film.
 - **Film.** Light becomes density in a negative with a toe and a shoulder, grain is added there, and the negative is
   printed on paper of ordinary grade.
-- **Handling.** Wind, cock, release; frames run out; film and format change only with a new roll; the rangefinder's two
-  images meet when the ring stands at the distance the phone's autofocus finds in the middle.
+- **Handling** is the app's own: autofocus, automatic exposure, compensation, self-timer. The aim is the photographs, not
+  the ritual, so there is nothing to wind or cock and no roll to finish. The finder shows the film's tones and the dark
+  corners. Blur comes only in the finished picture.
 
 ## What is estimated
 
@@ -51,19 +53,20 @@ No data were found for these, so they follow from what is usual for lenses and f
 - how much the edge gains at each stop, and the extra darkness of the corners wide open;
 - stray light (about 5 % of the picture's light, from one thin coat);
 - the films' curves, colour response and grain. Only the speeds are documented. The names are probably
-  later than the camera; a Moskva in 1957 would have had their forerunners. The colour film is a guess throughout;
-- the self-timer's ten seconds.
+  later than the camera; a Moskva in 1957 would have had their forerunners. The colour film is a guess throughout.
 
 ## Where it falls short
 
 - **Movement.** The phone's opening cannot be made smaller. In bright light it must open more briefly than the
-  Moskva would, so 1/5 to 1/100 s freeze more than they should. From half a second on, and on B, many frames are
+  Moskva would, so 1/5 to 1/100 s freeze more than they should. From half a second on, many frames are
   put together and movement blurs as it should.
 - **Distance** cannot be measured on bare walls or clear sky; those take after what is around them. Things that move
   during the sweep, which should take about a second, may be placed wrongly.
 - **Detail.** Zoomed this far, the phone's main lens has about as much detail as the factory asked for at the *edge* of
   the frame.
-- Not imitated: flash, double exposure, parallax, light leaks, and the shutter's bang.
+- **Kinder than the original**, on purpose: autofocus may go closer than its 1.5 m, times run to 30 s where it had only B, and
+  in poor light the phone's own sensitivity makes up for what the film lacks.
+- Not imitated: flash, double exposure and light leaks.
 - The picture's data name the phone that took it, with the lens given as "Industar-24 105 mm f/3.5 (emulated)".
 
 [Wikipedia]: https://ru.wikipedia.org/wiki/Москва-5

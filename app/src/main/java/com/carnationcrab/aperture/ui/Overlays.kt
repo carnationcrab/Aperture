@@ -113,8 +113,8 @@ fun BoxScope.Overlays(f: Finder, on: FinderActions) {
                 )
             }.semantics { contentDescription = "Viewfinder. Touch to focus and meter, hold to lock" },
     ) {
-        if (s.aspect.ratio != null && f.mode == Mode.PHOTO) Canvas(Modifier.fillMaxSize()) {
-            val (l, t, w, h) = s.aspect.crop(this.size.width.toInt(), this.size.height.toInt()).map { it.toFloat() }
+        if (f.aspect.ratio != null) Canvas(Modifier.fillMaxSize()) {
+            val (l, t, w, h) = f.aspect.crop(this.size.width.toInt(), this.size.height.toInt()).map { it.toFloat() }
             val veil = Color.Black.copy(alpha = 0.72f)
             drawRect(veil, Offset.Zero, Size(this.size.width, t))
             drawRect(veil, Offset(0f, t + h), Size(this.size.width, this.size.height - t - h))
@@ -181,7 +181,7 @@ private fun Marks(f: Finder) = Canvas(Modifier.fillMaxSize()) {
 private fun Grid(grid: Grid, f: Finder) {
     if (grid == Grid.OFF) return
     Canvas(Modifier.fillMaxSize()) {
-        val (l, t, w, h) = if (f.mode == Mode.PHOTO) f.settings.aspect.crop(size.width.toInt(), size.height.toInt()).map { it.toFloat() } else listOf(0f, 0f, size.width, size.height)
+        val (l, t, w, h) = f.aspect.crop(size.width.toInt(), size.height.toInt()).map { it.toFloat() }
         val ink = Color.White.copy(alpha = 0.34f)
         fun across(share: Float) = drawLine(ink, Offset(l, t + h * share), Offset(l + w, t + h * share), 1.dp.toPx() * 0.7f)
         fun down(share: Float) = drawLine(ink, Offset(l + w * share, t), Offset(l + w * share, t + h), 1.dp.toPx() * 0.7f)

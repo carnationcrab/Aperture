@@ -26,29 +26,34 @@ class MoskvaTest {
         val (n, f) = Moskva.glass(4.0, Negative.SIX_NINE).depth(1 / 8f)
         assertEquals(6.0, n, 0.5)
         assertEquals(11.0, f, 1.0)
-        // The two red dots: from 4.5 m to infinity.
-        val (dot, end) = Moskva.glass(Moskva.stops[Moskva.DOT_STOP], Negative.SIX_NINE).depth(Moskva.dioptres(Moskva.DOT_DISTANCE).toFloat())
-        assertEquals(4.5, dot, 0.6)
+        // Its snapshot setting, between f/11 and f/16 and between 8 and 15 m: from 4.5 m to infinity.
+        val (snap, end) = Moskva.glass(13.3, Negative.SIX_NINE).depth(1 / 11f)
+        assertEquals(4.5, snap, 0.6)
         assertTrue("$end", end > 60)
     }
 
-    @Test fun `rings go where they say`() {
-        assertEquals(Moskva.DISTANCE_STEPS - 1, Moskva.step(1.5))
-        assertEquals(0, Moskva.step(Double.POSITIVE_INFINITY))
-        val steps = Moskva.distances.map(Moskva::step)
-        assertEquals("every engraved distance has a place of its own", steps.size, steps.toSet().size)
-        for (d in Moskva.distances.filter { it <= 5 }) assertEquals(d, Moskva.metres(Moskva.step(d)), d * 0.04)
-        assertTrue(Moskva.stops.containsAll(Moskva.apertures))
-        assertTrue(Moskva.stops[Moskva.DOT_STOP] in 11.0..16.0)
+    @Test fun `what is left to the meter comes out right, and only two settings by hand can be wrong`() {
+        for (light in listOf(3.0, 8.0, 12.0, 15.0)) {
+            val iso = Emulsion.FOTO_65.iso
+            for (e in listOf(Moskva.expose(light, iso, null, null), Moskva.expose(light, iso, 8.0, null))) {
+                assertEquals(0.0, e.error, 1e-9)
+                assertEquals("and truly so", 0.0, Moskva.error(light, e.stop, e.seconds, iso), 1e-6)
+            }
+            assertEquals("$light", 0.0, Moskva.expose(light, iso, null, 0.01).error, 1e-9)
+        }
+        assertEquals("sunny sixteen", 16.0, Moskva.expose(15.0, 80, null, null).stop, 0.5)
+        assertEquals("a dim room", 3.5, Moskva.expose(5.0, 80, null, null).stop, 0.0)
+        val wrong = Moskva.expose(15.0, 80, 3.5, 0.1)
+        assertTrue(wrong.error > 5)
+        val better = Moskva.suggest(12.0, 80, 5.6)
+        assertTrue("the suggestion helps", abs(Moskva.expose(12.0, 80, 5.6, better).error) < 0.8)
+        assertEquals(Moskva.speeds.size, Moskva.speeds.toSet().size)
     }
 
     @Test fun `sunny sixteen`() {
         // Bright sun is 15: 1/100 at f/16 on film of ISO 100 is right, but for the glass.
         assertEquals(0.0, Moskva.error(14.65, 16.0, 0.01, 100), 0.2)
         assertEquals(2.0, Moskva.error(14.65, 8.0, 0.01, 100), 0.2)
-        assertEquals(100, Moskva.advise(15.0, 16.0, Emulsion.FOTO_65.iso))
-        assertNull("candlelight needs B", Moskva.advise(2.0, 16.0, 40))
-        assertEquals("never faster than it can", 250, Moskva.advise(17.0, 3.5, 320))
     }
 
     @Test fun `wide open the corners go dark and soft`() {
@@ -75,6 +80,10 @@ class MoskvaTest {
         val e = Emulsion.FOTO_65
         assertTrue(e.seen(0.18, 1.0) > 0.28 && e.seen(0.18, -1.0) < 0.11)
         assertTrue(Emulsion.FOTO_32.seen(0.5) > Emulsion.FOTO_250.seen(0.5))
+        val finder = e.finder(0.0)
+        // The finder shows what the print will be: a grey of 118 stays one.
+        assertEquals(118.0, (finder[118 * 4 + 1].toInt() and 255).toDouble(), 3.0)
+        assertTrue((e.finder(-2.0)[118 * 4 + 1].toInt() and 255) < 70)
         val t = e.table(256)
         assertEquals(256 * 6, t.size)
         assertTrue(t.all { it.isFinite() && it in 0f..3f })
@@ -134,6 +143,16 @@ class MoskvaTest {
         for ((x, y) in listOf(60 to 200, 580 to 420, 100 to 440)) assertEquals("wall", 0.1, at(x, y), 0.1)
         assertTrue("the sky takes after what is under it: ${at(320, 20)}", at(60, 20) < 0.3)
         assertTrue("${r.known}", r.known in 0.5f..0.95f)
+    }
+
+    @Test fun `the sweep goes round the subject and stays within the lens`() {
+        assertEquals(Distances.SWEEP, Distances.sweep(0.4, 10.0))
+        for (focus in listOf(1.5, 4.0, 8.0, 10.0)) {
+            val s = Distances.sweep(focus, 10.0)
+            assertTrue("$s", s.size >= 5 && s == s.sorted() && s.all { it in 0.0..10.0 } && s.toSet().size == s.size)
+            assertTrue("something behind it, and in front if there is room", s.any { it in focus * 0.7..focus * 0.9 } && (focus == 10.0 || s.any { it > focus }))
+        }
+        assertTrue(Distances.sweep(0.0, 1.0).all { it <= 1 })
     }
 
     @Test fun `nothing to measure is one flat distance, not noise`() {

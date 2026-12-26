@@ -23,8 +23,8 @@ import com.carnationcrab.aperture.camera.Held
 import com.carnationcrab.aperture.camera.Lens
 import com.carnationcrab.aperture.camera.Mode
 import com.carnationcrab.aperture.camera.PreviewRenderer
+import com.carnationcrab.aperture.camera.Print
 import com.carnationcrab.aperture.camera.heldFlow
-import com.carnationcrab.aperture.core.Moskva
 import com.carnationcrab.aperture.data.Settings
 import com.carnationcrab.aperture.data.VolumeKeys
 import kotlin.math.roundToInt
@@ -47,7 +47,6 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
     val context = LocalContext.current
     val held = remember(context) { heldFlow(context) }.collectAsStateWithLifecycle(Held())
     var turning by remember { mutableStateOf(false) }
-    var ranging by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(model) {
         model.show()
@@ -78,7 +77,6 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
             override fun remember(i: Int) = model.remember(i)
             override fun soundCheck(on: Boolean) = model.soundCheck(on)
             override fun turningFocus(on: Boolean) { turning = on }
-            override fun ranging(on: Boolean) { ranging = on }
             override fun dismiss() = model.unsay()
             override fun forgetCode() = model.forgetCode()
             override fun review() = onReview()
@@ -95,15 +93,18 @@ fun CameraScreen(model: CameraModel, onMode: (Mode) -> Unit, onReview: () -> Uni
         // Where the camera already colours the preview, the shader must not do it twice.
         val coloured = controls.kelvin != null || release is Release.Filming || release is Release.Gathering
         val t = s.tools
-        // The finder is plain glass. The rangefinder's two images part by the angle the scene has across its base.
-        val apart by remember(s.moskva.distance) { derivedStateOf { (telemetry.value.focus?.let { it - s.moskva.dioptres.toFloat() } ?: 0f) * Moskva.RANGEFINDER } }
-        if (s.mode == Mode.MOSKVA) Preview(model, modifier, Aids(rangefinder = if (ranging) apart else null))
-        else Preview(
+        // The film is in the finder as it will be in the print. Worked out to a tenth of a stop, so as not to flicker.
+        val print by remember(s.mode, s.moskva, controls.ev, lens) {
+            derivedStateOf {
+                if (s.mode != Mode.MOSKVA) null else f.moskvaExposure().let { e -> Print(s.moskva.film, s.moskva.negative, e?.stop ?: 8.0, ((e?.error ?: 0.0) * 10).roundToInt() / 10f) }
+            }
+        }
+        Preview(
             model, modifier,
             Aids(
                 peaking = t.peaking.rgb.takeIf { controls.focus != null }, zebra = t.zebra?.let { (it / 100f).coerceAtMost(0.985f) }, falseColour = t.falseColour,
                 loupe = if (turning && t.loupe) 4f else 1f, loupeX = controls.point?.x ?: 0.5f, loupeY = controls.point?.y ?: 0.5f,
-                gainStops = if (release is Release.Gathering) 0f else gain, saturation = if (s.mode == Mode.NIGHT) 1f else if (look.mono) 0f else if (coloured) 1f else look.colour.toFloat(),
+                gainStops = if (release is Release.Gathering) 0f else gain, saturation = if (s.mode == Mode.NIGHT || s.mode == Mode.MOSKVA) 1f else if (look.mono) 0f else if (coloured) 1f else look.colour.toFloat(), print = print,
             ),
         )
     }

@@ -56,8 +56,6 @@ fun Dial(
     hand: Boolean = false,
     /** From one step to the next. */
     gap: Dp = 13.dp,
-    /** Where a red dot is painted, if anywhere. */
-    dot: Int? = null,
     onTurning: (Boolean) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
@@ -106,7 +104,6 @@ fun Dial(
             val x = middle + (i - shown) * apart
             val text = mark(i)
             drawLine(if (text != null) Body.White else Body.Dim, Offset(x, 14.dp.toPx()), Offset(x, (if (text != null) 28 else 23).dp.toPx()), 1.dp.toPx())
-            if (i == dot) drawCircle(Body.Record, 3.dp.toPx(), Offset(x, 8.dp.toPx()))
             if (text != null) {
                 val laid = measurer.measure(text, ink)
                 val middleOfText = Offset(x, 33.dp.toPx() + laid.size.height / 2f)

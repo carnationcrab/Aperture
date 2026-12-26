@@ -19,7 +19,6 @@ import com.carnationcrab.aperture.core.Aspect
 import com.carnationcrab.aperture.core.Blend
 import com.carnationcrab.aperture.core.Emulsion
 import com.carnationcrab.aperture.core.Metering
-import com.carnationcrab.aperture.core.Moskva
 import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.core.Pattern
 import kotlinx.coroutines.flow.Flow
@@ -66,40 +65,19 @@ data class Tools(
 
 enum class VolumeKeys(val label: String) { SHUTTER("Shutter"), ZOOM("Zoom"), EXPOSURE("Exposure"), VOLUME("Volume") }
 
-/** The Moskva-5 as it lies in the hand: where its rings stand, and the roll in it. */
+/** Photographs as a Moskva-5 takes them. Null leaves a setting to the meter; focus is the phone's to find as ever. */
 @Serializable
 data class MoskvaSettings(
-    /** Places in [Moskva.stops], [Moskva.speeds] and on the distance ring. To begin with, the red dots. */
-    val stop: Int = Moskva.DOT_STOP,
-    val speed: Int = 7,
-    val distance: Int = Moskva.DOT_DISTANCE,
+    val iris: Double? = null,
+    /** Seconds. */
+    val time: Double? = null,
     val negative: Negative = Negative.SIX_NINE,
     val film: Emulsion = Emulsion.FOTO_65,
-    /** The number in the red window; 0 before the first frame has been wound on. */
-    val frame: Int = 0,
-    /** Fresh film lies behind the lens. */
-    val wound: Boolean = false,
-    val cocked: Boolean = false,
-    /** A light meter carried beside the camera, which has none. */
-    val meter: Boolean = true,
-    /** Winds and cocks by itself. The real one never did. */
-    val ready: Boolean = false,
-    val timer: Boolean = false,
 ) {
-    val fNumber get() = Moskva.stops[stop.coerceIn(Moskva.stops.indices)]
+    val byHand get() = iris != null && time != null
 
-    /** Seconds, or null for B. */
-    val seconds get() = Moskva.speeds[speed.coerceIn(Moskva.speeds.indices)]?.let { 1.0 / it }
-    val dioptres get() = Moskva.dioptres(distance)
-    val finished get() = !wound && frame >= negative.frames
-
-    /** One frame further, if this one has been used and there is another. */
-    fun wind() = if (wound || finished) this else copy(frame = frame + 1, wound = true)
-    fun cock() = copy(cocked = true)
-
-    /** After the shutter has run. */
-    fun released() = copy(wound = false, cocked = false).let { if (it.ready) it.wind().cock() else it }
-    fun load(film: Emulsion, negative: Negative) = copy(film = film, negative = negative, frame = 0, wound = false).let { if (it.ready) it.wind().cock() else it }
+    /** Long enough that only many frames together show what moved. */
+    val slow get() = time != null && time >= 0.5
 }
 
 /** Everything that makes a way of working, as C1 to C3 on a camera's mode dial recall it. */

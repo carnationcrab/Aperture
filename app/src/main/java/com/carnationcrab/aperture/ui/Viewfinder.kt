@@ -77,7 +77,6 @@ private val TOP = 52.dp
 /** The whole screen of the camera. [preview] draws the camera's picture; everything else is here. */
 @Composable
 fun Viewfinder(f: Finder, on: FinderActions, initial: Tray? = null, thumb: @Composable (Modifier) -> Unit = {}, preview: @Composable (Modifier) -> Unit) {
-    if (f.mode == Mode.MOSKVA) return MoskvaScreen(f, on, initial == Tray.FILM, thumb = thumb, preview = preview)
     var tray by remember { mutableStateOf(initial) }
     LaunchedEffect(f.mode) { if (tray?.fits(f) == false) tray = null }
     val quarter by remember(f.held) { derivedStateOf { f.held().quarter } }
@@ -103,7 +102,7 @@ fun Viewfinder(f: Finder, on: FinderActions, initial: Tray? = null, thumb: @Comp
                         Readouts(f, tray) { tray = if (tray == it) null else it }
                     }
                     val open = tray
-                    if (open == null || f.lens == null) LensRow(f, on) else OpenTray(open, f, on) { tray = it }
+                    if (open == null || f.lens == null) { if (f.moskva) MoskvaRow(f, on) else LensRow(f, on) } else OpenTray(open, f, on) { tray = it }
                     ModeRow(f, on)
                     Row(Modifier.fillMaxWidth().height(96.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f), Alignment.Center) {
@@ -125,14 +124,16 @@ fun Viewfinder(f: Finder, on: FinderActions, initial: Tray? = null, thumb: @Comp
 
 private fun Tray.fits(f: Finder) = when (this) {
     Tray.SHUTTER, Tray.ISO -> f.byHand
-    Tray.DRIVE -> f.mode == Mode.PHOTO || f.mode == Mode.NIGHT
+    Tray.DRIVE -> f.mode == Mode.PHOTO || f.mode == Mode.NIGHT || f.moskva
+    Tray.IRIS, Tray.TIME, Tray.ROLL -> f.moskva
     Tray.FORMAT -> f.mode == Mode.PHOTO
     Tray.FILM -> f.mode.films
     Tray.SOUND -> f.mode == Mode.VIDEO
     Tray.PHONE -> f.mode == Mode.NIGHT
-    Tray.METER, Tray.AUTOFOCUS, Tray.WHITE, Tray.FOCUS, Tray.LOOK -> f.mode != Mode.NIGHT && f.mode != Mode.SCAN
+    Tray.LOOK -> f.mode != Mode.NIGHT && f.mode != Mode.SCAN && !f.moskva
+    Tray.METER, Tray.AUTOFOCUS, Tray.WHITE, Tray.FOCUS -> f.mode != Mode.NIGHT && f.mode != Mode.SCAN
     Tray.EV, Tray.TOOLS -> f.mode != Mode.SCAN
-    Tray.FLASH -> true
+    Tray.FLASH -> !f.moskva
 }
 
 @Composable
@@ -160,7 +161,7 @@ private fun TopBar(f: Finder, on: FinderActions, open: Tray?, modifier: Modifier
             Cell(label, value, hand, open == tray, enabled && !(f.release is Release.Filming && tray != Tray.FLASH && tray != Tray.METER && tray != Tray.AUTOFOCUS), weight = weight) { choose(tray) }
 
         val flash = f.lens?.hasFlash == true
-        item(Tray.FLASH, if (f.mode.films || f.mode == Mode.SCAN) "Light" else "Flash", if (flash) (if (f.mode.films && c.flash != Flash.TORCH) "Off" else c.flash.label) else "None", c.flash != Flash.OFF, flash)
+        if (!f.moskva) item(Tray.FLASH, if (f.mode.films || f.mode == Mode.SCAN) "Light" else "Flash", if (flash) (if (f.mode.films && c.flash != Flash.TORCH) "Off" else c.flash.label) else "None", c.flash != Flash.OFF, flash)
         when (f.mode) {
             Mode.PHOTO -> {
                 val d = s.drive
@@ -178,13 +179,20 @@ private fun TopBar(f: Finder, on: FinderActions, open: Tray?, modifier: Modifier
                 item(Tray.PHONE, "Mode", CameraEngine.extensionName(s.phoneMode ?: f.phoneModes.firstOrNull() ?: -1) ?: "None", enabled = f.phoneModes.isNotEmpty())
                 item(Tray.DRIVE, "Timer", if (s.drive.timer > 0) "${s.drive.timer} s" else "Off", s.drive.timer > 0)
             }
-            Mode.SCAN, Mode.MOSKVA -> Unit
+            Mode.MOSKVA -> {
+                item(Tray.ROLL, "Film", "${s.moskva.film.label.removeSuffix(" colour")} ${s.moskva.negative.label}", weight = 1.6f)
+                item(Tray.DRIVE, "Timer", if (s.drive.timer > 0) "${s.drive.timer} s" else "Off", s.drive.timer > 0)
+            }
+            Mode.SCAN -> Unit
         }
         if (f.mode != Mode.NIGHT && f.mode != Mode.SCAN) {
             if (f.mode != Mode.SLOW) item(Tray.METER, "Meter", s.pattern.label)
             item(Tray.AUTOFOCUS, "Focus", if (c.focus != null) "MF" else s.focusing.label, c.focus != null)
         }
-        if (c.lasting().copy(flash = Flash.OFF, zoom = 1f) != Controls() || c.exposureLocked || c.whiteLocked) IconAction(Icons.Reset, "Everything automatic", { on.controls { Controls(flash = it.flash, zoom = it.zoom) } }, Modifier.width(40.dp), enabled = f.release !is Release.Exposing)
+        if (f.moskva && (s.moskva.iris != null || s.moskva.time != null) || c.lasting().copy(flash = Flash.OFF, zoom = 1f) != Controls() || c.exposureLocked || c.whiteLocked) IconAction(Icons.Reset, "Everything automatic", {
+            on.controls { Controls(flash = it.flash, zoom = it.zoom) }
+            if (f.moskva) on.setting { it.copy(moskva = it.moskva.copy(iris = null, time = null)) }
+        }, Modifier.width(40.dp), enabled = f.release !is Release.Exposing)
         IconAction(Icons.Settings, "Settings", on::settings, enabled = !f.busy)
     }
 }
@@ -195,7 +203,7 @@ private fun Scale(f: Finder, modifier: Modifier) {
     val measurer = rememberTextMeasurer()
     Canvas(modifier.semantics { contentDescription = "Exposure scale" }) {
         val t = f.telemetry()
-        val value = if (f.ownExposure) t.meter ?: 0.0 else f.controls.ev
+        val value = if (f.moskva && f.settings.moskva.byHand) f.moskvaExposure()?.error ?: 0.0 else if (f.ownExposure && !f.moskva) t.meter ?: 0.0 else f.controls.ev
         val middle = size.width / 2
         val step = size.width / 18
         for (i in -9..9) {
@@ -228,11 +236,22 @@ private fun Readouts(f: Finder, open: Tray?, choose: (Tray) -> Unit) {
         fun cell(tray: Tray, label: String, value: String, hand: Boolean, enabled: Boolean, spoken: String) =
             Cell(label, value, hand, open == tray, enabled, small = false, spoken = "$spoken, $value${if (hand) "" else ", automatic"}") { choose(tray) }
 
+        if (f.moskva) {
+            val m = f.settings.moskva
+            val set = f.moskvaExposure()
+            // Left to itself the shutter is never open longer than a hand can hold.
+            val seconds = m.time ?: set?.seconds?.let { minOf(it, (t.shutterNs ?: Long.MAX_VALUE).toDouble() / Stops.SECOND) }
+            cell(Tray.TIME, "Shutter", seconds?.let { Stops.formatShutter((it * Stops.SECOND).toLong()) } ?: none, m.time != null, true, "Shutter speed")
+            cell(Tray.IRIS, "Aperture", set?.let { "f/${Stops.plain(it.stop, 1)}" } ?: none, m.iris != null, true, "Aperture")
+            if (m.byHand) set?.let { Stops.formatEv(it.error.coerceIn(-9.0, 9.0)) }.let { Cell("Meter", it ?: none, small = false, spoken = "Light meter, ${it ?: none}") { choose(Tray.TIME) } }
+            else cell(Tray.EV, "EV", Stops.formatEv(c.ev), c.ev != 0.0, true, "Exposure compensation")
+        } else {
         cell(Tray.SHUTTER, "Shutter", (f.shutterNs.takeIf { f.byHand } ?: t.shutterNs)?.let(f::shutter) ?: none, c.shutterNs != null && f.byHand, f.byHand, "Shutter speed")
         cell(Tray.ISO, "ISO", (c.iso.takeIf { f.byHand } ?: t.iso)?.toString() ?: none, c.iso != null && f.byHand, f.byHand, "ISO")
         // With both held there is nothing left to compensate, and the reading becomes the light meter.
         if (c.manualExposure && f.byHand) cell(Tray.EV, "Meter", t.meter?.let { Stops.formatEv(it.coerceIn(-9.0, 9.0)) } ?: none, false, true, "Light meter")
         else cell(Tray.EV, "EV", Stops.formatEv(c.ev), c.ev != 0.0, true, "Exposure compensation")
+        }
         val canFocus = (l?.closestFocus ?: 0f) > 0 && f.mode != Mode.NIGHT
         cell(Tray.FOCUS, "Focus", if (l != null && l.closestFocus <= 0) "Fixed" else (c.focus ?: t.focus)?.let(Focus::format) ?: "Auto", c.focus != null, canFocus, "Focus distance")
         cell(Tray.WHITE, "WB", (c.kelvin ?: t.kelvin)?.let { "$it" + if (it < 10_000) " K" else "" } ?: "Auto", c.kelvin != null || c.whiteLocked, l?.colour != null && f.mode != Mode.NIGHT, "White balance")

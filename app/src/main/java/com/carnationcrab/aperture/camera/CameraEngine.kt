@@ -1122,6 +1122,12 @@ class CameraEngine(context: Context, private val microphone: Microphone, private
         }
     }
 
+    /** Waits for focus to settle and says where it did, in dioptres. */
+    suspend fun focused(): Float? = onCamera {
+        settleFocus()
+        controls.focus ?: lastResult?.let(::physical)?.get(CaptureResult.LENS_FOCUS_DISTANCE)
+    }
+
     /** Lets the flash fire its measuring light and the exposure settle on it. */
     private suspend fun preflash(s: CameraCaptureSession) {
         flashing = true

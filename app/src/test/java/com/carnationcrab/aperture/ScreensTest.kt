@@ -46,7 +46,6 @@ import com.carnationcrab.aperture.camera.Telemetry
 import com.carnationcrab.aperture.core.Aspect
 import com.carnationcrab.aperture.core.Curve
 import com.carnationcrab.aperture.core.Emulsion
-import com.carnationcrab.aperture.core.Moskva
 import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.core.Pattern
 import com.carnationcrab.aperture.data.Drive
@@ -131,6 +130,21 @@ class ScreensTest {
 
     private val lenses by lazy { listOf(lens(13, 2f, 1.7f), lens(25, 6.9f, 1.68f), lens(50, 6.9f, 1.68f), lens(113, 18f, 2.8f), lens(20, 2.7f, 2.2f, true)) }
 
+    /** As the finder shows it on [film], but for the dark corners. */
+    private fun printed(b: Bitmap, film: Emulsion) {
+        val table = film.finder(0.0)
+        val row = IntArray(b.width)
+        for (y in 0 until b.height) {
+            b.getPixels(row, 0, b.width, 0, y, b.width, 1)
+            for (x in row.indices) {
+                val c = listOf(Color.red(row[x]), Color.green(row[x]), Color.blue(row[x]))
+                val v = if (film.colour) c else Math.pow((0..2).sumOf { Math.pow(c[it] / 255.0, 2.2) * film.sees[it] }, 1 / 2.2).let { m -> List(3) { (m * 255).toInt() } }
+                row[x] = Color.rgb(table[v[0] * 4].toInt() and 255, table[v[1] * 4 + 1].toInt() and 255, table[v[2] * 4 + 2].toInt() and 255)
+            }
+            b.setPixels(row, 0, b.width, 0, y, b.width, 1)
+        }
+    }
+
     private class Heard : FinderActions {
         val said = mutableListOf<String>()
         var controls = Controls()
@@ -150,7 +164,7 @@ class ScreensTest {
     ): Heard {
         val heard = Heard().also { it.controls = controls; it.settings = settings }
         val film = settings.mode.films
-        val picture = if (film) scene(720, 1280) else scene(960, 1280)
+        val picture = if (film) scene(720, 1280) else scene(960, 1280).also { if (settings.mode == Mode.MOSKVA) printed(it, settings.moskva.film) }
         val small = Bitmap.createScaledBitmap(picture, Reading.WIDTH, Reading.HEIGHT, true)
         val bytes = ByteArray(Reading.WIDTH * Reading.HEIGHT * 4)
         val bins = Array(3) { IntArray(Reading.BINS) }
@@ -231,34 +245,27 @@ class ScreensTest {
         assertEquals(0.8f, heard.controls.point!!.x, 0.01f)
     }
 
-    private val roll = MoskvaSettings(frame = 3, wound = true, cocked = true)
+    private val sunny = Telemetry(1_000_000, 50, 0.4f, 5200, focused = true)
 
     @Test fun moskva() {
-        val heard = finder("moskva", Settings(mode = Mode.MOSKVA, moskva = roll), telemetry = Telemetry(8_000_000, 64, 0.4f, 5200))
-        compose.onNodeWithContentDescription("Frame 3 of 8").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Film is wound on").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Release the shutter").performTouchInput { down(center) }
-        assertEquals("on the way down", listOf("press"), heard.said)
-        compose.onNodeWithContentDescription("Release the shutter").performTouchInput { up() }
-        assertEquals(listOf("press", "lift"), heard.said)
-    }
-
-    @Test fun `a used frame wants winding, then cocking`() {
-        val heard = finder("moskva-used", Settings(mode = Mode.MOSKVA, moskva = roll.copy(wound = false, cocked = false, negative = Negative.SIX_SIX, speed = 0, stop = 0, distance = Moskva.DISTANCE_STEPS - 1)))
-        compose.onNodeWithContentDescription("Wind the film on").performClick()
-        compose.onNodeWithContentDescription("Cock the shutter").performClick()
-        assertEquals(listOf(4 to true, 3 to false), heard.set.map { it.moskva.frame to it.moskva.wound })
-        assertTrue(heard.set.last().moskva.cocked)
-    }
-
-    @Test fun moskvaFilm() {
-        val heard = finder("moskva-film", Settings(mode = Mode.MOSKVA, moskva = roll), tray = Tray.FILM)
+        val heard = finder("moskva", Settings(mode = Mode.MOSKVA), Controls(point = Point(0.62f, 0.36f)), telemetry = sunny)
+        compose.onNodeWithContentDescription("Take a photo").performTouchInput { click() }
+        assertEquals("nothing to wind or cock", listOf("press", "lift"), heard.said)
         compose.onNodeWithContentDescription("Foto-250").performClick()
-        compose.onNodeWithText("Take out this roll and load a new one").performClick()
-        assertEquals(Emulsion.FOTO_250 to 0, heard.set.last().moskva.let { it.film to it.frame })
+        assertEquals(Emulsion.FOTO_250, heard.set.last().moskva.film)
+        compose.onNodeWithContentDescription("Pictures").assertIsDisplayed()
     }
 
-    @Test fun moskvaOnItsSide() { finder("moskva-side", Settings(mode = Mode.MOSKVA, moskva = roll.copy(stop = 2, distance = Moskva.step(3.0))), held = Held(88f, 90, 0f)) }
+    @Test fun `a wrong exposure by hand comes with a better one`() {
+        val heard = finder("moskva-hand", Settings(mode = Mode.MOSKVA, moskva = MoskvaSettings(iris = 4.0, time = 0.02, negative = Negative.SIX_SIX)), tray = Tray.IRIS, telemetry = Telemetry(8_000_000, 400, 0.5f, 5200))
+        compose.onNodeWithText("Use 1/", substring = true).performClick()
+        assertTrue(heard.set.last().moskva.let { it.iris == 4.0 && it.time != 0.02 })
+        compose.onNodeWithContentDescription("Everything automatic").performClick()
+        assertEquals(null to null, heard.set.last().moskva.let { it.iris to it.time })
+    }
+
+    @Test fun moskvaFilm() { finder("moskva-film", Settings(mode = Mode.MOSKVA, moskva = MoskvaSettings(film = Emulsion.COLOUR_32)), tray = Tray.ROLL, telemetry = sunny) }
+    @Test fun moskvaTime() { finder("moskva-time", Settings(mode = Mode.MOSKVA, moskva = MoskvaSettings(time = 4.0)), tray = Tray.TIME, telemetry = Telemetry(60_000_000, 800, 0.1f, 3200)) }
 
     @Test fun `modes that cannot be used are not offered`() {
         finder("no-night", night = emptyList())

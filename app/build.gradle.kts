@@ -20,8 +20,8 @@ android {
         minSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = (findProperty("aperture.versionCode") as String?)?.toIntOrNull() ?: 2
-        versionName = (findProperty("aperture.versionName") as String?) ?: "1.1.0"
+        versionCode = (findProperty("aperture.versionCode") as String?)?.toIntOrNull() ?: 3
+        versionName = (findProperty("aperture.versionName") as String?) ?: "1.1.1"
     }
 
     signingConfigs {

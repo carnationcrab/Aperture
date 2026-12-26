@@ -16,12 +16,9 @@ import com.carnationcrab.aperture.camera.Point
 import com.carnationcrab.aperture.camera.Scanner
 import com.carnationcrab.aperture.camera.Shot
 import com.carnationcrab.aperture.core.Aspect
-import com.carnationcrab.aperture.core.Emulsion
-import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.data.Drive
 import com.carnationcrab.aperture.data.DriveSettings
 import com.carnationcrab.aperture.data.Finish
-import com.carnationcrab.aperture.data.MoskvaSettings
 import com.carnationcrab.aperture.data.Prefs
 import com.carnationcrab.aperture.data.Roll
 import com.carnationcrab.aperture.data.Settings
@@ -130,24 +127,6 @@ class FilesTest {
         assertEquals(Controls(iso = 100), now.controls)
         assertEquals(Aspect.SQUARE to Mode.PHOTO, now.aspect to now.mode)
         assertEquals("After", now.artist)
-    }
-
-    @Test fun `a roll runs out, and nothing is exposed twice`() {
-        var m = MoskvaSettings()
-        assertFalse("nothing wound yet", m.wound)
-        repeat(8) { i ->
-            m = m.wind().cock()
-            assertEquals(i + 1, m.frame)
-            assertEquals("winding stops at the frame", m, m.wind())
-            m = m.released()
-            assertFalse(m.wound || m.cocked)
-        }
-        assertTrue(m.finished)
-        assertEquals("no ninth", m, m.wind())
-        val next = m.load(Emulsion.FOTO_130, Negative.SIX_SIX)
-        assertEquals(0 to 12, next.frame to next.negative.frames)
-        val ready = next.copy(ready = true).wind().cock().released()
-        assertTrue("by itself", ready.wound && ready.cocked && ready.frame == 2)
     }
 
     @Test fun `a print says it is one`() {

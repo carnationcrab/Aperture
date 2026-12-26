@@ -50,7 +50,10 @@ import com.carnationcrab.aperture.core.Blend
 import com.carnationcrab.aperture.core.Curve
 import com.carnationcrab.aperture.core.Durations
 import com.carnationcrab.aperture.core.Focus
+import com.carnationcrab.aperture.core.Emulsion
 import com.carnationcrab.aperture.core.Light
+import com.carnationcrab.aperture.core.Moskva
+import com.carnationcrab.aperture.core.Negative
 import com.carnationcrab.aperture.core.Pattern
 import com.carnationcrab.aperture.core.Stops
 import com.carnationcrab.aperture.core.WhiteBalance
@@ -61,12 +64,13 @@ import com.carnationcrab.aperture.data.Peaking
 import com.carnationcrab.aperture.data.Roll
 import com.carnationcrab.aperture.data.Scope
 import com.carnationcrab.aperture.data.Tools
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** What is open between the picture and the shutter button. One at a time. */
-enum class Tray { SHUTTER, ISO, EV, FOCUS, WHITE, FLASH, DRIVE, FORMAT, FILM, SOUND, METER, AUTOFOCUS, TOOLS, LOOK, PHONE }
+enum class Tray { SHUTTER, ISO, EV, FOCUS, WHITE, FLASH, DRIVE, FORMAT, FILM, SOUND, METER, AUTOFOCUS, TOOLS, LOOK, PHONE, IRIS, TIME, ROLL }
 
 internal val Pattern.label get() = when (this) { Pattern.EVALUATIVE -> "Scene"; Pattern.CENTRE -> "Centre"; Pattern.SPOT -> "Spot"; Pattern.HIGHLIGHT -> "Highlight" }
 private val Curve.label get() = when (this) { Curve.PHONE -> "Phone"; Curve.STANDARD -> "Standard"; Curve.FLAT -> "Flat"; Curve.LOG -> "Log" }
@@ -103,6 +107,9 @@ fun OpenTray(tray: Tray, f: Finder, on: FinderActions, open: (Tray?) -> Unit) {
                 Hint(if (s.focusing == AutoFocus.CONTINUOUS) "Keeps focusing where you touch" else "Focuses once where you touch, and stays")
             }
             Tray.TOOLS -> ToolsTray(f, on, open)
+            Tray.IRIS -> IrisDial(f, on)
+            Tray.TIME -> TimeDial(f, on)
+            Tray.ROLL -> RollTray(f, on)
             Tray.LOOK -> LookTray(f, on)
             Tray.PHONE -> {
                 Choice(f.phoneModes, s.phoneMode ?: f.phoneModes.firstOrNull() ?: -1, { CameraEngine.extensionName(it).orEmpty() }) { v -> on.setting { it.copy(phoneMode = v) } }
@@ -179,7 +186,7 @@ private fun FocusDial(f: Finder, lens: Lens, on: FinderActions) {
     val steps = 97
     fun at(i: Int) = lens.closestFocus * (i / (steps - 1f)) * (i / (steps - 1f))
     val now = c.focus ?: t.focus ?: 0f
-    val glass = lens.glass
+    val glass = if (f.moskva) Moskva.glass(f.moskvaExposure()?.stop ?: 8.0, f.settings.moskva.negative) else lens.glass
     WithAuto(c.focus != null, { on.controls { it.copy(focus = null) } }) { m ->
         Row(m, verticalAlignment = Alignment.CenterVertically) {
             Dial(
@@ -385,7 +392,7 @@ private fun ToolsTray(f: Finder, on: FinderActions, open: (Tray?) -> Unit) {
         Cell("Peaking", t.peaking.label) { set { it.copy(peaking = Peaking.entries.after(it.peaking)) } }
         Cell("Focus zoom", onOff(t.loupe)) { set { it.copy(loupe = !it.loupe) } }
         Cell("False colour", onOff(t.falseColour)) { set { it.copy(falseColour = !it.falseColour) } }
-        Cell("Look", if (s.look == Look()) "Phone" else "Own", hand = s.look != Look()) { open(Tray.LOOK) }
+        Cell("Look", if (s.look == Look()) "Phone" else "Own", hand = s.look != Look(), enabled = !f.moskva) { open(Tray.LOOK) }
     }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp), Arrangement.Center, Alignment.CenterVertically) {
         for (i in 0..2) {
@@ -427,6 +434,83 @@ private fun LookTray(f: Finder, on: FinderActions) {
         )
     }
     if (k.ownCurve) Hint("Your own tones turn off the phone's: expect less help with shadows and highlights")
+}
+
+// --- Moskva-5 ------------------------------------------------------------------------------------------------
+
+@Composable
+private fun IrisDial(f: Finder, on: FinderActions) {
+    val m = f.settings.moskva
+    val now = m.iris ?: f.moskvaExposure()?.stop ?: 8.0
+    WithAuto(m.iris != null, { on.setting { it.copy(moskva = it.moskva.copy(iris = null)) } }) { mod ->
+        Dial(
+            "Aperture", Moskva.stops.size, Stops.nearest(Moskva.stops, now), { i -> on.setting { it.copy(moskva = it.moskva.copy(iris = Moskva.stops[i])) } },
+            { i -> if (i % 2 == 0) Stops.plain(Moskva.stops[i], 1) else null }, { "f/${Stops.plain(Moskva.stops[it], 1)}" }, mod, m.iris != null, gap = 18.dp,
+        )
+    }
+    MoskvaAdvice(f, on)
+}
+
+@Composable
+private fun TimeDial(f: Finder, on: FinderActions) {
+    val m = f.settings.moskva
+    val now = m.time ?: f.moskvaExposure()?.seconds ?: 0.01
+    fun ns(i: Int) = (Moskva.speeds[i] * Stops.SECOND).toLong()
+    WithAuto(m.time != null, { on.setting { it.copy(moskva = it.moskva.copy(time = null)) } }) { mod ->
+        Dial(
+            "Shutter speed", Moskva.speeds.size, Stops.nearest(Moskva.speeds, now), { i -> on.setting { it.copy(moskva = it.moskva.copy(time = Moskva.speeds[i])) } },
+            { i -> Stops.formatShutter(ns(i)).removePrefix("1/").replace(" s", "\u2033") }, { Stops.formatShutter(ns(it)) }, mod, m.time != null, gap = 36.dp,
+        )
+    }
+    MoskvaAdvice(f, on)
+}
+
+@Composable
+private fun RollTray(f: Finder, on: FinderActions) {
+    val m = f.settings.moskva
+    FilmChoice(f, on)
+    Hint(
+        when (m.film) {
+            Emulsion.FOTO_32 -> "Black and white, about ISO 40. Fine and crisp."
+            Emulsion.FOTO_65 -> "Black and white, about ISO 80. The usual film."
+            Emulsion.FOTO_130 -> "Black and white, about ISO 160. Softer, with more grain."
+            Emulsion.FOTO_250 -> "Black and white, about ISO 320. For poor light; coarse."
+            Emulsion.COLOUR_32 -> "Colour, about ISO 40"
+        },
+    )
+    Choice(Negative.entries, m.negative, Negative::label) { v -> on.setting { it.copy(moskva = it.moskva.copy(negative = v)) } }
+}
+
+@Composable
+private fun FilmChoice(f: Finder, on: FinderActions) =
+    Choice(Emulsion.entries, f.settings.moskva.film, { if (it.colour) "Colour" else it.label }, spoken = Emulsion::label) { v -> on.setting { it.copy(moskva = it.moskva.copy(film = v)) } }
+
+/** In place of the lenses, for a camera that has one. */
+@Composable
+fun MoskvaRow(f: Finder, on: FinderActions) = Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    FilmChoice(f, on)
+    MoskvaAdvice(f, on)
+}
+
+/** What is worth knowing now: a better exposure if this one is off, which a touch takes over; else what will be sharp. */
+@Composable
+private fun MoskvaAdvice(f: Finder, on: FinderActions) {
+    val m = f.settings.moskva
+    val set = f.moskvaExposure()
+    val light = f.light()
+    if (set != null && light != null && m.iris != null && abs(set.error) > 0.4) {
+        val better = Moskva.suggest(light, m.film.iso, m.iris)
+        val off = Stops.formatEv(abs(set.error)).removePrefix("+")
+        Text(
+            "$off EV ${if (set.error > 0) "over" else "under"}. Use ${Stops.formatShutter((better * Stops.SECOND).toLong())} at f/${Stops.plain(m.iris, 1)}",
+            Modifier.clickable(role = Role.Button, onClickLabel = "Use the suggested exposure") { on.setting { it.copy(moskva = it.moskva.copy(time = better)) } }.padding(horizontal = 24.dp, vertical = 6.dp),
+            Body.Hand, style = Type.Small, textAlign = TextAlign.Center,
+        )
+        return
+    }
+    val focus = f.controls.focus ?: f.telemetry().focus ?: return
+    val (near, far) = Moskva.glass(set?.stop ?: 8.0, m.negative).depth(focus)
+    Hint("Sharp from ${Focus.metres(near)} to ${Focus.metres(far)}")
 }
 
 /** The lenses, by the angle they see. */

@@ -25,36 +25,20 @@ enum class Negative(val label: String, val longMm: Double, val shortMm: Double, 
 object Moskva {
     const val FOCAL_MM = 105.0
 
+    /** The nearest the lens focuses, in metres. */
+    const val NEAREST_M = 1.5
+
     /** Engraved on the lens. The iris has no clicks, so it can also stand between two of them. */
     val apertures = listOf(3.5, 4.0, 5.6, 8.0, 11.0, 16.0, 22.0, 32.0)
     val stops: List<Double> = apertures.zipWithNext { a, b -> listOf(a, sqrt(a * b)) }.flatten() + apertures.last()
 
-    /** Seconds as fractions; null is B, open for as long as the button is held. */
-    val speeds: List<Int?> = listOf(null, 1, 2, 5, 10, 25, 50, 100, 250)
-
-    /** Engraved on the distance ring, in metres. */
-    val distances = listOf(Double.POSITIVE_INFINITY, 15.0, 8.0, 5.0, 4.0, 3.0, 2.5, 2.0, 1.7, 1.5)
-    const val DISTANCE_STEPS = 73
-
-    /** The ring turns the front lens, so equal turns are equal steps in dioptres. */
-    fun dioptres(step: Int): Double = step / (DISTANCE_STEPS - 1.0) / distances.last()
-    fun metres(step: Int): Double = if (step <= 0) Double.POSITIVE_INFINITY else 1 / dioptres(step)
-    fun step(metres: Double): Int = (distances.last() / metres * (DISTANCE_STEPS - 1)).let { Math.round(it).toInt() }.coerceIn(0, DISTANCE_STEPS - 1)
-
-    /** Two red dots for a quick picture: set to both, everything from 4.5 m is sharp. */
-    val DOT_DISTANCE = step(11.0)
-    val DOT_STOP = stops.indexOfFirst { it > 11.5 }
+    /** Seconds the shutter can be set to. The real one runs from 1/250 to 1 by itself; the longer ones were timed by hand on B. */
+    val speeds: List<Double> = listOf(250, 100, 50, 25, 10, 5, 2, 1).map { 1.0 / it } + listOf(2.0, 4.0, 8.0, 15.0, 30.0)
 
     /** The camera's own depth scale allows this much blur on the negative. */
     const val CONFUSION_MM = 0.1
 
     fun glass(stop: Double, negative: Negative) = Glass(FOCAL_MM, stop, negative.halfDiagonalMm * 2, CONFUSION_MM)
-
-    /**
-     * The rangefinder's windows are 65 mm apart. Out by one dioptre its images part by 0.065 radians, given here as a
-     * share of a finder that sees 0.8 radians along the frame.
-     */
-    const val RANGEFINDER = 0.065f / 0.8f
 
     /** How much light four uncemented surfaces and one coat let through, against what light meters take for granted. */
     private const val TRANSMISSION = 0.80
@@ -67,9 +51,23 @@ object Moskva {
     fun error(lightValue: Double, stop: Double, seconds: Double, iso: Int): Double =
         lightValue - (log2(stop * stop / seconds) - log2(iso / 100.0)) + log2(TRANSMISSION / METER_ASSUMES)
 
-    /** The engraved speed that comes nearest to a right exposure, or null if it takes longer than the shutter runs by itself. */
-    fun advise(lightValue: Double, stop: Double, iso: Int): Int? =
-        speeds.filterNotNull().minBy { abs(error(lightValue, stop, 1.0 / it, iso)) }.takeIf { error(lightValue, stop, 1.0 / it, iso) > -0.75 }
+    /** A stop and a time, and how many stops they over- (+) or underexpose (−). */
+    class Exposure(val stop: Double, val seconds: Double, val error: Double)
+
+    /**
+     * The exposure for [lightValue]. What is not set by hand is chosen: about 1/100 s where the light allows, and then
+     * whatever stop or time makes it right. Only with both by hand can it be wrong.
+     */
+    fun expose(lightValue: Double, iso: Int, stop: Double?, seconds: Double?): Exposure {
+        // Stop squared to the second, for a right exposure.
+        val rate = 2.0.pow(error(lightValue, 1.0, 1.0, iso))
+        val n = stop ?: stops.minBy { abs(log2(it * it / (rate * (seconds ?: 0.01)))) }
+        val t = seconds ?: (n * n / rate)
+        return Exposure(n, t, if (stop != null && seconds != null) error(lightValue, n, t, iso) else 0.0)
+    }
+
+    /** The time to suggest at [stop]: the nearest the shutter can be set to. */
+    fun suggest(lightValue: Double, iso: Int, stop: Double): Double = expose(lightValue, iso, stop, null).seconds.let { t -> speeds.minBy { abs(log2(it / t)) } }
 
     /** Diameter of the blur of something [z] dioptres away on the negative, in millimetres. */
     fun blurMm(stop: Double, z: Double, focus: Double): Double = FOCAL_MM / stop / 1000 * abs(z - focus) * FOCAL_MM

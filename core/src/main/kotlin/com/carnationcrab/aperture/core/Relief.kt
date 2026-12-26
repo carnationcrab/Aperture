@@ -189,4 +189,11 @@ object Distances {
 
     /** Where to focus for a sweep: closer together far away, where a camera like this one is mostly used. */
     val SWEEP = listOf(0.0, 0.15, 0.3, 0.5, 0.8, 1.3, 2.2)
+
+    /**
+     * Where to focus to measure round something at [focus] dioptres, with a lens that reaches [closest]. Close up, a
+     * hand's breadth matters and the far end of a street does not.
+     */
+    fun sweep(focus: Double, closest: Double): List<Double> =
+        (if (focus <= 1) SWEEP else listOf(0.0, 0.15, 0.35, 0.6, 0.8, 1.25, 1.6).map { it * focus }).filter { it < closest * 0.98 } + if (focus > 1 && focus * 1.6 >= closest * 0.98) listOf(closest) else emptyList()
 }
